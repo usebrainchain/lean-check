@@ -270,6 +270,44 @@ Storage words wrap at 2^256 as the EVM's do, and the statements assume that the 
 
 `pause_requires_role` is the kit's reference, solved by `kits/stock/Reference.lean`.
 
+## Check an explanation of a proof
+
+An explanation is a Markdown file that walks a reader through an accepted proof. Each step ends in a `lean step` block that names what the step rests on and states, in Lean, what it claims:
+
+````markdown
+## Count the divisors of the prime power
+
+The divisors of p^(p−1) are 1, p, p², …, p^(p−1): exactly p of them.
+
+```lean step
+cites: OMA.solution/hcard
+claim: ∀ (p : ℕ), Nat.Prime p → 2 ≤ p → (p ^ (p - 1)).divisors.card = p
+```
+````
+
+`cites` is a theorem (`Nat.ModEq.mul_left`) or a named `have` inside one of the proof's own theorems (`OMA.solution/hcard`, or `OMA.solution/h#2` when the name repeats). A `lean explains` block pins the theorem, the commit and the proof's SHA-256, and may `open` namespaces for the claims. A `lean skip` block lists, one per line, what the explanation leaves out and why.
+
+```sh
+host/run-explain.sh lean-check RefactorableNumber.zelinsky_refactorable_progression_conjecture proof.lean examples/zelinsky/explanation.md
+```
+
+The check first re-checks the proof as `run-check.sh` does; an explanation is only of an accepted proof. It then decides, with no model involved:
+
+| Check | Fails when |
+| --- | --- |
+| Form | a step has no `cites` or `claim`, or a claim contains anything but a statement: no `by`, `:=`, `#`, quotes, `elab%`-style elaborators, commands or the words `check.py` bans |
+| Resolves | the cited name is not a declaration, is an axiom or a definition, or the proof has no such `have` |
+| Matches | the kernel does not accept the cited term as a proof of the claim. A `have` is first lifted out of the proof into a theorem of its own, over exactly the hypotheses its proof term uses |
+| Axioms | the step rests on anything beyond `propext`, `Classical.choice` and `Quot.sound`, such as a statement upstream leaves as `sorry` |
+| Used | the proof does not depend on the cited theorem |
+| Coverage | one of the proof's own theorems or named haves, or a library theorem its text names, is neither explained nor skipped; the conclusion is skipped or unexplained; more than half of the proof's own theorems and haves are skipped |
+
+Each step's report says whether the claim matched as stated or only after unfolding definitions, and on a mismatch prints the statement the cited term does prove. The JSON report goes to standard output and a readable one to standard error. Exit 0 passed, 1 failed, 2 undecided. Until an image is built with it, `run-explain.sh` mounts `image/explain.py` from the checkout.
+
+`examples/zelinsky/` explains Left to Solve PR 483 (`/opt/lean-check/reference.lean` in the image): `explanation.md` passes; `unproved-step.md` drops the hypothesis n₀ < p from one step and fails there; `cites-outside-the-proof.md` cites the open statement, an unused library theorem, an axiom, a missing `have` and a missing lemma, and fails on each. Each takes about 45 seconds on a warm host.
+
+The check cannot tell whether a step's prose says what its claim says, or whether the explanation is any good to read.
+
 ## Limits
 
 - The kernel checks the statement as formal-conjectures writes it at the pinned commit. It cannot tell whether that statement says what the original problem means.
@@ -289,7 +327,7 @@ For contract properties:
 
 ## Tests
 
-`npm test` needs no Lean. It covers the verdict format, signatures, the comparison and the rules on the fixtures.
+`npm test` needs no Lean. It covers the verdict format, signatures, the comparison, the rules on the fixtures, and the form and claim rules of explanations.
 
 On every push the `recheck` workflow re-checks these six cases on GitHub's runners, each against a verdict in `test/verdicts/`:
 
@@ -330,7 +368,9 @@ The contract property cases, `test/kit-cases/cases.json`, run against an admitte
 | `host/run-check.sh` | One check in a fresh container |
 | `host/recheck.mjs` | Re-check a signed verdict |
 | `host/verdict.mjs` | The verdict format: canonical JSON, signing, verification |
-| `test/` | The six cases, their verdicts, the fixtures and the unit tests; `kit-cases/`, the contract property cases |
+| `image/explain.py`, `host/run-explain.sh` | Check an explanation of an accepted proof |
+| `examples/zelinsky/` | Three explanations of Left to Solve PR 483: one that passes, two that fail |
+| `test/` | The six cases, their verdicts, the fixtures and the unit tests; `kit-cases/`, the contract property cases; `explain-cases/`, the explanation cases |
 | `kit/Dockerfile`, `kit/kit.py` | The contract property checker: admission and one check |
 | `host/admit-kit.sh`, `host/run-kit-check.sh`, `host/chain.mjs` | Admit a kit, run one contract property check, read a contract's code from the chain |
 | `kits/stock/` | The Stock kit: `kit.json`, `Challenge.lean`, `Reference.lean` |
