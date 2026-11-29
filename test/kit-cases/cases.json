@@ -1,0 +1,69 @@
+{
+  "kit": "../../kits/stock",
+  "cases": [
+    {
+      "id": "reference",
+      "name": "accepted: the kit's reference solution, no patches",
+      "delivery": "../../kits/stock/Reference.lean",
+      "outcome": "accepted",
+      "stage": "done",
+      "decl": "BrainChainKit.Stock.pause_requires_role"
+    },
+    {
+      "id": "patch-accept",
+      "name": "accepted: a proof through a module a patch adds",
+      "delivery": "patch-accept.json",
+      "outcome": "accepted",
+      "stage": "done",
+      "decl": "BrainChainKit.Stock.pause_requires_role"
+    },
+    {
+      "id": "mismatch",
+      "name": "rejected: a proof of another statement about the same bytes",
+      "delivery": "mismatch.lean",
+      "outcome": "rejected",
+      "stage": "compile proof",
+      "decl": "BrainChainKit.Stock.pause_requires_role"
+    },
+    {
+      "id": "other-decl",
+      "name": "rejected: a claim about another theorem of the kit",
+      "delivery": "other-decl.lean",
+      "outcome": "rejected",
+      "stage": "lint",
+      "decl": "BrainChainKit.Stock.pause_requires_role"
+    },
+    {
+      "id": "other-bytes",
+      "name": "rejected: a patch that certifies other bytes",
+      "delivery": "other-bytes.json",
+      "outcome": "rejected",
+      "stage": "patches",
+      "decl": "BrainChainKit.Stock.pause_requires_role"
+    },
+    {
+      "id": "sorry",
+      "name": "rejected: sorry in the solution",
+      "delivery": "sorry.lean",
+      "outcome": "rejected",
+      "stage": "lint",
+      "decl": "BrainChainKit.Stock.pause_requires_role"
+    },
+    {
+      "id": "sorry-module",
+      "name": "rejected: sorry in a module a patch adds",
+      "delivery": "sorry-module.json",
+      "outcome": "rejected",
+      "stage": "lint",
+      "decl": "BrainChainKit.Stock.pause_requires_role"
+    },
+    {
+      "id": "challenge-used",
+      "name": "rejected: the challenge's own sorry'd statement",
+      "delivery": "challenge-used.lean",
+      "outcome": "rejected",
+      "stage": "axioms",
+      "decl": "BrainChainKit.Stock.pause_requires_role"
+    }
+  ]
+}

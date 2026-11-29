@@ -1,0 +1,8 @@
+{
+  "delivery": 2,
+  "solution": "import BrainChainKit.Challenge\nimport Blanc.Lift.Stock.Solver.Gap\n\ntheorem OMA.solution : type_of% @BrainChainKit.Stock.pause_requires_role :=\n  @Blanc.Lift.Stock.pause_requires_role\n",
+  "patches": [
+    "516ddc48985d36457c40bf9ed888196ef055389404e4b907c6ebe98db151215e"
+  ],
+  "tree": "b705ff9bc5895a67e6eeb4e2a30dc97993fc09bd"
+}

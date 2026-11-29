@@ -1,0 +1,113 @@
+{
+  "format": 2,
+  "name": "stock",
+  "contract": {
+    "chainId": 4663,
+    "address": "0xb35490d6f9163DE4F80d88dc75c3516eb64C5aE2",
+    "block": 125846394,
+    "codeSha256": "0ac99e9cc7a3738645af72f6d9e8fb8242660b63134d8fb0c44ba6fac39deec2",
+    "codeBytes": 11614
+  },
+  "model": {
+    "repo": "https://github.com/skbaek/blanc.git",
+    "base": "bdb298483ac6cf82e70732df378aa8b443f7ec1c",
+    "patches": [
+      {
+        "sha256": "6da878ce9dba3409e3e024ad82ff386ffd3a09eb4e2826bb88258844d4eedf97",
+        "bytes": 17588,
+        "url": "https://raw.githubusercontent.com/usebrainchain/stock-token-proofs/9b1ce1c15b8f2e368a33fcc90bff2f5ad8b57245/lean/patches/0001-lift-accept-addmod-mulmod-and-mcopy-with-transfer-so.patch"
+      },
+      {
+        "sha256": "bffb6810776957e9cf77e6318d2f7042dfece324fd4f25caf218f65dadfd1e08",
+        "bytes": 1044085,
+        "url": "https://raw.githubusercontent.com/usebrainchain/stock-token-proofs/9b1ce1c15b8f2e368a33fcc90bff2f5ad8b57245/lean/patches/0002-lift-register-the-stock-runtime-certificate.patch"
+      },
+      {
+        "sha256": "4a576ec594282be1bd106fa6dd1e6807c711aa9b24d21b04817f060a298890bf",
+        "bytes": 46086,
+        "url": "https://raw.githubusercontent.com/usebrainchain/stock-token-proofs/9b1ce1c15b8f2e368a33fcc90bff2f5ad8b57245/lean/patches/0003-stock-pause-requires-the-registry-pauser-answer.patch"
+      },
+      {
+        "sha256": "b69be1c5d9c307f4d3ec1db22a3e904871a4a4a2692a986e3e0e4db4d9d48530",
+        "bytes": 1183,
+        "url": "https://raw.githubusercontent.com/usebrainchain/stock-token-proofs/9b1ce1c15b8f2e368a33fcc90bff2f5ad8b57245/lean/patches/0004-import-the-stock-modules-into-the-library-root.patch"
+      },
+      {
+        "sha256": "a651fb571ddf96bf6e2578a57a0c60d04ae002e2c3e9d67d81af77f9f65c1084",
+        "bytes": 699,
+        "url": "https://raw.githubusercontent.com/usebrainchain/stock-token-proofs/9b1ce1c15b8f2e368a33fcc90bff2f5ad8b57245/lean/patches/0005-regenerate-the-leaf-count-with-the-stock-theorems.patch"
+      },
+      {
+        "sha256": "7229ea70692a5b9a653cc32d6cd5d01e0e5be4309220d96eb51575ac79eb6fc2",
+        "bytes": 56894,
+        "url": "https://raw.githubusercontent.com/usebrainchain/stock-token-proofs/9b1ce1c15b8f2e368a33fcc90bff2f5ad8b57245/lean/patches/0006-stock-classify-the-family-pin-its-claim-rows-tie-the.patch"
+      },
+      {
+        "sha256": "c9945b53a98ec3e017eebee6b2c465c42bb3d2ac32d0c95dfa61d92175c0b791",
+        "bytes": 314470,
+        "url": "https://raw.githubusercontent.com/usebrainchain/stock-token-proofs/9b1ce1c15b8f2e368a33fcc90bff2f5ad8b57245/lean/patches/0007-stock-pin-the-claims-plant-a-no-role-mutant-and-stat.patch"
+      },
+      {
+        "sha256": "6ede3b42783a8af983e724fd284940da6a89771831903b98b2fbcaf9f86c5c45",
+        "bytes": 318402,
+        "url": "https://raw.githubusercontent.com/usebrainchain/stock-token-proofs/9b1ce1c15b8f2e368a33fcc90bff2f5ad8b57245/lean/patches/0008-stock-role-and-pause-guards-for-every-gated-entry-po.patch"
+      },
+      {
+        "sha256": "75f6a723e82509598921188c913329b684f2a6fede82a9d8489c4560c0ccec5b",
+        "bytes": 235506,
+        "url": "https://raw.githubusercontent.com/usebrainchain/stock-token-proofs/9b1ce1c15b8f2e368a33fcc90bff2f5ad8b57245/lean/patches/0009-stock-blocklist-guards-on-every-checked-address.patch"
+      },
+      {
+        "sha256": "521d9cbc3240d7c042dfadfdd643c4b9669cd3fd87a3a6ebbef15f57663fe2af",
+        "bytes": 216292,
+        "url": "https://raw.githubusercontent.com/usebrainchain/stock-token-proofs/9b1ce1c15b8f2e368a33fcc90bff2f5ad8b57245/lean/patches/0010-stock-role-queries-as-calls-the-run-itself-made.patch"
+      },
+      {
+        "sha256": "01e431dec75b00960e4fd326633a49a8ae89eb84774445529f04be6aca35249e",
+        "bytes": 257355,
+        "url": "https://raw.githubusercontent.com/usebrainchain/stock-token-proofs/9b1ce1c15b8f2e368a33fcc90bff2f5ad8b57245/lean/patches/0011-stock-kernel-checked-witnesses-that-the-guard-premis.patch"
+      }
+    ],
+    "head": "0dcf77d5d44497e6f866880b1d624c948dd015a1",
+    "tree": "ad61aaf6c188fad2c7d5de3c52ff75045bc03a2c",
+    "library": "Blanc",
+    "code": "Blanc.Lift.Stock.code",
+    "modules": [
+      "Blanc.Lift.Stock.Cert",
+      "Blanc.Lift.Stock.CheckTries",
+      "Blanc.Lift.Stock.CheckPart0",
+      "Blanc.Lift.Stock.CheckPart1",
+      "Blanc.Lift.Stock.CheckPart2",
+      "Blanc.Lift.Stock.CheckPart3",
+      "Blanc.Lift.Stock.Check",
+      "Blanc.Lift.Stock.Jumps",
+      "Blanc.Lift.StockWs.Ann",
+      "Blanc.Lift.StockWs.Check0",
+      "Blanc.Lift.StockWs.Check1",
+      "Blanc.Lift.StockWs.Check2",
+      "Blanc.Lift.StockWs.Check3",
+      "Blanc.Lift.StockWs.Check",
+      "Blanc.Lift.Stock.Pause",
+      "Blanc.Lift.Stock.Roles",
+      "Blanc.Lift.Stock.Query",
+      "Blanc.Lift.Stock.Paused",
+      "Blanc.Lift.Stock.NoCheck",
+      "Blanc.Lift.Stock.Blocked",
+      "Blanc.Lift.Stock.InRun",
+      "Blanc.Lift.Stock.Registry.Cert",
+      "Blanc.Lift.Stock.Registry.Check",
+      "Blanc.Lift.WitnessStatic",
+      "Blanc.Lift.Stock.Witness",
+      "Blanc.Lift.FreePtrMem"
+    ]
+  },
+  "challenge": {
+    "sha256": "be499e95aa1b10ab61e782104ea9973dd6ba9a43536306f9935fdb5aa44cc2dd",
+    "bytes": 8872
+  },
+  "reference": {
+    "decl": "BrainChainKit.Stock.pause_requires_role",
+    "sha256": "f4d88e71ab407ca5d91de2c94401293492836838a94017d46ee0bee259a2b06b",
+    "bytes": 148
+  }
+}

@@ -1,0 +1,37 @@
+From 8601b0c10ec71a55bf7819a654c88ad112b31079 Mon Sep 17 00:00:00 2001
+From: solver <solver@example.com>
+Date: Sun, 29 Nov 2026 16:44:07 +0100
+Subject: [PATCH] add a module proving pause through the model
+
+---
+ Blanc/Lift/Stock/Solver/PauseAgain.lean | 18 ++++++++++++++++++
+ 1 file changed, 18 insertions(+)
+ create mode 100644 Blanc/Lift/Stock/Solver/PauseAgain.lean
+
+diff --git a/Blanc/Lift/Stock/Solver/PauseAgain.lean b/Blanc/Lift/Stock/Solver/PauseAgain.lean
+new file mode 100644
+index 0000000..bd95702
+--- /dev/null
++++ b/Blanc/Lift/Stock/Solver/PauseAgain.lean
+@@ -0,0 +1,18 @@
++import Blanc.Lift.Stock.Pause
++
++namespace Blanc.Lift.Stock.Solver
++
++open Jaune Blanc Blanc.Lift
++
++/-- The model's `pause_requires_role`, through a module the delivery adds. -/
++theorem pause_role {F : Exec.Deriv} {post : Devm}
++    (pc : F.pc = 0) (onCode : F.sevm.code = code)
++    (stack : F.devm.stack = []) (memory : F.devm.memory = Mem.empty)
++    (selector : Sevm.selector F.sevm = pauseSelector)
++    (success : F.exn = .ok post) (fork : CoveredFork F.sevm.benvStat.fork) :
++    ∃ out : Bytes,
++      StaticAnswered F.sevm F.devm registry (hasRoleData tokenPauserRole F.sevm.caller) out ∧
++      32 ≤ out.length ∧ Bytes.toB256 (out.take 32) = 1 :=
++  pause_requires_role pc onCode stack memory selector success fork
++
++end Blanc.Lift.Stock.Solver
+-- 
+2.50.1 (Apple Git-155)
+
