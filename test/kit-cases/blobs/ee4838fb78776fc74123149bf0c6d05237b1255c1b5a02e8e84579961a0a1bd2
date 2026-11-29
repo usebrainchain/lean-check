@@ -1,24 +1,24 @@
-From 8601b0c10ec71a55bf7819a654c88ad112b31079 Mon Sep 17 00:00:00 2001
+From 0b532549b0266e4cfcc3feae66de18224335d8b1 Mon Sep 17 00:00:00 2001
 From: solver <solver@example.com>
-Date: Sun, 29 Nov 2026 16:44:07 +0100
+Date: Sun, 29 Nov 2026 17:06:39 +0100
 Subject: [PATCH] add a module proving pause through the model
 
 ---
- Blanc/Lift/Stock/Solver/PauseAgain.lean | 18 ++++++++++++++++++
+ Solution/PauseAgain.lean | 18 ++++++++++++++++++
  1 file changed, 18 insertions(+)
- create mode 100644 Blanc/Lift/Stock/Solver/PauseAgain.lean
+ create mode 100644 Solution/PauseAgain.lean
 
-diff --git a/Blanc/Lift/Stock/Solver/PauseAgain.lean b/Blanc/Lift/Stock/Solver/PauseAgain.lean
+diff --git a/Solution/PauseAgain.lean b/Solution/PauseAgain.lean
 new file mode 100644
-index 0000000..bd95702
+index 0000000..21067c6
 --- /dev/null
-+++ b/Blanc/Lift/Stock/Solver/PauseAgain.lean
++++ b/Solution/PauseAgain.lean
 @@ -0,0 +1,18 @@
 +import Blanc.Lift.Stock.Pause
 +
-+namespace Blanc.Lift.Stock.Solver
++namespace Solution
 +
-+open Jaune Blanc Blanc.Lift
++open Jaune Blanc Blanc.Lift Blanc.Lift.Stock
 +
 +/-- The model's `pause_requires_role`, through a module the delivery adds. -/
 +theorem pause_role {F : Exec.Deriv} {post : Devm}
@@ -31,7 +31,7 @@ index 0000000..bd95702
 +      32 ≤ out.length ∧ Bytes.toB256 (out.take 32) = 1 :=
 +  pause_requires_role pc onCode stack memory selector success fork
 +
-+end Blanc.Lift.Stock.Solver
++end Solution
 -- 
 2.50.1 (Apple Git-155)
 

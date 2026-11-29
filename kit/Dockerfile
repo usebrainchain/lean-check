@@ -10,6 +10,9 @@ RUN apt-get update \
 
 COPY image/check.py kit/kit.py /opt/lean-check/
 USER lean
-ENV ELAN_HOME=/kit/elan HOME=/kit/home PATH=/kit/elan/bin:/usr/local/bin:/usr/bin:/bin
+# The kit is built by another user than the one that checks; lake runs git in its packages, and git refuses
+# repositories another user owns unless told otherwise.
+ENV ELAN_HOME=/kit/elan HOME=/kit/home PATH=/kit/elan/bin:/usr/local/bin:/usr/bin:/bin \
+    GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0=*
 WORKDIR /home/lean
 ENTRYPOINT ["python3", "-I", "/opt/lean-check/kit.py"]

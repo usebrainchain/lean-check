@@ -9,7 +9,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 
-import { canonical, CHECKERS, sha256, standing } from "./verdict.mjs";
+import { canonical, CHECKERS, KIT_VERDICT_VERSION, sha256, standing } from "./verdict.mjs";
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 // Left to Solve (lefttosolve2/open-math-agents), addressed by id so that a rename cannot point it elsewhere.
@@ -26,11 +26,12 @@ export const UNDECIDED = 2;
 export const UNSOUND = 3;
 
 const USAGE = `usage: host/recheck.mjs [--native | --image <image>] [--checker <address>] [--timeout <seconds>] [--verify-only]
-                         <verdict> [<proof>]
+                         [--kit <admitted kit dir> [--blobs <patches dir>]] <verdict> [<proof>]
 
   <verdict>  a decision record, its oracle, or the check's answer: a JSON file, an https URL, or the JSON itself
   <proof>    the Lean file the verdict names: a file, an https URL, or pr:<n> for a Left to Solve pull request;
-             read from the decision record when left out
+             read from the decision record when left out. For a contract property verdict (version 2), the delivery,
+             re-checked against the kit in --kit, with its patches in --blobs
 
 Exit 0 the re-run agrees with the verdict, 1 it does not, 2 nothing was decided (the re-run could not decide, or an
 input could not be read), 3 the verdict does not stand (signature, checker, form, or the file is not the one it names).`;
@@ -129,11 +130,56 @@ export function runSession({ native, image, decl, kind, proofPath, timeout }) {
 
 const sorted = (axioms) => (Array.isArray(axioms) ? [...axioms].sort() : null);
 
-export async function recheck({ verdict: verdictSource, proof: proofSource, checkers = CHECKERS, verifyOnly = false, native = false, image, timeout = 1200, run = runSession }) {
+/** One contract property session (host/run-kit-check.sh), read like runSession's. */
+export function runKitSession({ kitDir, decl, deliveryPath, blobs, timeout }) {
+  return new Promise((resolve) => {
+    const child = spawn(join(ROOT, "host", "run-kit-check.sh"), [kitDir, decl, deliveryPath, blobs ?? "", String(timeout)], { stdio: ["ignore", "pipe", "inherit"] });
+    let stdout = "";
+    child.stdout.on("data", (chunk) => (stdout = (stdout + chunk).slice(-MAX_OUTPUT)));
+    child.on("error", (error) => resolve({ code: 2, reason: `the check could not start: ${error.message}` }));
+    child.on("close", (code) => {
+      const session = parse(stdout.trim().split("\n").at(-1) ?? "");
+      if ((code === 0 || code === 1) && session?.code === code && session.verdict) return resolve(session);
+      resolve({ code: 2, reason: String(session?.verdict?.reason ?? `the check exited ${code}`) });
+    });
+  });
+}
+
+async function recheckKit({ verdict, signer, signed, proofSource, kitDir, blobs, verifyOnly, timeout, runKit }) {
+  const pins = { kit: verdict.kit, decl: verdict.decl, kind: verdict.kind, deliverySha256: verdict.deliverySha256, task: verdict.task, contract: verdict.contract, checker: signer };
+  const delivery = proofSource !== undefined ? await read(proofSource, "delivery") : signed.result === undefined ? undefined : Buffer.from(signed.result, "utf8");
+  if (!delivery) throw new Exit(UNDECIDED, "the input does not hold the delivery the verdict names; pass it as the second argument");
+  if (sha256(delivery) !== verdict.deliverySha256) throw new Exit(UNSOUND, `the delivery's SHA-256 is ${sha256(delivery)}, and the verdict names ${verdict.deliverySha256}`);
+  if (verifyOnly) return { code: AGREES, report: { stands: true, ...pins, outcome: verdict.outcome } };
+  if (!kitDir) throw new Exit(UNDECIDED, "a contract property verdict is re-checked against an admitted kit: pass --kit <dir> (host/admit-kit.sh)");
+  const held = sha256(Buffer.from(canonical(JSON.parse(await readFile(join(kitDir, "kit.json"), "utf8"))), "utf8"));
+  if (held !== verdict.kit) throw new Exit(UNDECIDED, `${kitDir} holds kit ${held}, and the verdict names ${verdict.kit}`);
+  const work = await mkdtemp(join(ROOT, ".recheck-"));
+  let session;
+  try {
+    const deliveryPath = join(work, "delivery");
+    await writeFile(deliveryPath, delivery);
+    session = await runKit({ kitDir, decl: verdict.decl, deliveryPath, blobs, timeout });
+  } finally {
+    await rm(work, { recursive: true, force: true });
+  }
+  if (session.code === 2) throw new Exit(UNDECIDED, `the re-run could not decide: ${session.reason}`);
+  const v = session.verdict;
+  const before = { outcome: verdict.outcome, claim: verdict.claim ?? null, stage: verdict.stage ?? null, axioms: sorted(verdict.axioms), answer: null };
+  const after = { outcome: session.code === 0 ? "accepted" : "rejected", claim: v.kind ?? null, stage: v.stage ?? null, axioms: sorted(v.axioms), answer: null };
+  const differences = FIELDS.filter((field) => canonical(before[field]) !== canonical(after[field]));
+  return {
+    code: differences.length ? DIFFERS : AGREES,
+    report: { agrees: !differences.length, ...pins, differences, signed: { ...before, reason: verdict.reason }, rerun: { ...after, reason: String(v.reason ?? ""), seconds: v.seconds ?? null } },
+  };
+}
+
+export async function recheck({ verdict: verdictSource, proof: proofSource, checkers = CHECKERS, verifyOnly = false, native = false, image, timeout = 1200, run = runSession, kit: kitDir, blobs, runKit = runKitSession }) {
   const doc = parse(verdictSource.trimStart().startsWith("{") ? verdictSource : (await read(verdictSource, "verdict")).toString("utf8"));
   const signed = signedOf(doc);
   const { verdict, signer, problem } = await standing(signed.text, signed.signature, checkers);
   if (problem) throw new Exit(UNSOUND, problem);
+  if (verdict.version === KIT_VERDICT_VERSION) return recheckKit({ verdict, signer, signed, proofSource, kitDir, blobs, verifyOnly, timeout: timeout === 1200 ? 1800 : timeout, runKit });
   const pins = { decl: verdict.decl, commit: verdict.commit, kind: verdict.kind, proofSha256: verdict.proofSha256, task: verdict.task, checker: signer };
 
   let proof;
@@ -174,10 +220,11 @@ export async function recheck({ verdict: verdictSource, proof: proofSource, chec
 }
 
 function summary({ code, report }) {
-  if (report.stands) return `the verdict stands: ${report.outcome}, signed by ${report.checker}, for ${report.decl} at formal-conjectures ${report.commit.slice(0, 8)}`;
+  const where = report.kit ? `the kit ${report.kit.slice(0, 12)}` : `formal-conjectures ${report.commit.slice(0, 8)}`;
+  if (report.stands) return `the verdict stands: ${report.outcome}, signed by ${report.checker}, for ${report.decl} at ${where}`;
   const { outcome, stage, axioms } = report.rerun;
   const decided = `${outcome} at ${stage}${axioms ? `, axioms ${axioms.join(", ") || "none"}` : ""}`;
-  if (code === AGREES) return `agrees: ${decided} (${report.decl} at formal-conjectures ${report.commit.slice(0, 8)})`;
+  if (code === AGREES) return `agrees: ${decided} (${report.decl} at ${where})`;
   return `does not agree: ${report.differences.map((field) => `${field} ${JSON.stringify(report.signed[field])} signed, ${JSON.stringify(report.rerun[field])} re-run`).join("; ")}`;
 }
 
@@ -192,6 +239,8 @@ async function main() {
         checker: { type: "string", multiple: true },
         timeout: { type: "string" },
         "verify-only": { type: "boolean" },
+        kit: { type: "string" },
+        blobs: { type: "string" },
         help: { type: "boolean", short: "h" },
       },
     });
@@ -218,6 +267,8 @@ async function main() {
       native: values.native ?? false,
       image: values.image,
       timeout,
+      kit: values.kit,
+      blobs: values.blobs,
     });
     console.log(JSON.stringify(result.report, null, 2));
     console.error(summary(result));

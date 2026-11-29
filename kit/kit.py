@@ -35,6 +35,9 @@ import check  # noqa: E402
 
 FORMAT = 2
 CHALLENGE_MODULE = "BrainChainKit.Challenge"
+# Lean finds a module under the first search path entry that has its root, so a delivery's modules get a root of their
+# own: they can neither shadow the model's nor be shadowed by it.
+DELIVERY_ROOT = "Solution"
 PROOF_MODULE = check.PROOF_MODULE
 MAX_RESULT_BYTES = 100_000
 MAX_KIT_BYTES = 64 * 1024
@@ -56,7 +59,7 @@ WHOLE_FENCE = re.compile(r"^```(?:lean4?|json)?[^\S\n]*\n([\s\S]*?)\n?```$", re.
 FOREIGN = (re.compile(r"^first import \S+ is not a formal-conjectures module$"),
            re.compile(r"^import \S+: only Mathlib modules may be added$"))
 ANSWER_FORM = re.compile(r" or `[^`]*\.answer = OMA\.answer → [^`]*`")
-NO_CLAIM = re.compile(r"^the file must declare exactly one of theorem OMA\.solution or theorem OMA\.disproof \(found (\d+)\)$")
+NO_CLAIM = re.compile(r"^the file must declare exactly one of theorem OMA\.solution or theorem OMA\.disproof \(found \d+\)$")
 GIT = ["git", "-c", "safe.directory=*", "-c", "core.hooksPath=/dev/null", "-c", "user.name=check",
        "-c", "user.email=check@localhost", "-c", "advice.detachedHead=false"]
 
@@ -186,12 +189,16 @@ def lint(text: str, decl: str, solution: bool) -> dict:
     for p in dict.fromkeys(linted["problems"]):
         if any(r.match(p) for r in FOREIGN):
             continue
-        found = NO_CLAIM.match(p)
-        if found and not solution:
-            if found.group(1) != "0":
-                problems.append("a module may not declare OMA.solution or OMA.disproof")
+        if NO_CLAIM.match(p) and not solution:
             continue
         problems.append(ANSWER_FORM.sub("", p))
+    if not solution:
+        try:
+            names = {t.value for t in check.tokenize(check.strip_comments(text)) if t.word}
+        except ValueError:
+            names = set()
+        if any(check.name_parts(n)[:1] == ("OMA",) for n in names):
+            problems.append("a module may not declare OMA.solution or OMA.disproof, or use the OMA namespace at all")
     imports = imports_of(text)
     if solution and imports[:1] != [CHALLENGE_MODULE] and text.startswith("import "):
         problems.insert(0, f"the file must start with import {CHALLENGE_MODULE}")
@@ -345,7 +352,9 @@ def decide(kit_dir: Path, decl: str, raw: bytes, blobs: Path, scratch: Path, tim
                 if sha256(blob.read_bytes()) != digest:
                     raise check.EnvironmentProblem(f"the file handed over as patch {digest} has another SHA-256")
                 paths.append(blob)
-            git_ok("clone", "-q", "--shared", "--no-checkout", str(model), str(src), cwd=scratch)
+            # The model's objects, borrowed read-only: a clone would ask the model's repository, which another user owns.
+            git_ok("init", "-q", str(src), cwd=scratch)
+            (src / ".git" / "objects" / "info" / "alternates").write_text(f"{model / '.git' / 'objects'}\n")
             git_ok("checkout", "-q", "--detach", kit["model"]["head"], cwd=src)
             applied = apply_patches(src, paths, as_author=False)
             if applied["code"] != 0:
@@ -363,11 +372,13 @@ def decide(kit_dir: Path, decl: str, raw: bytes, blobs: Path, scratch: Path, tim
                     raise Rejected("patches", f"the patches add {path} as mode {new_mode}; only regular files may be added")
                 if any(part.startswith(".") for part in path.split("/")):
                     raise Rejected("patches", f"the patches add {path}; hidden paths may not be added")
-                name = module_of(path, kit["model"]["library"])
-                if name:
-                    modules[name] = src / path
-                elif path.endswith(".lean") and path.split("/")[0] == kit["model"]["library"]:
-                    raise Rejected("patches", f"{path} is not a file Lean can name as a module")
+                if not path.endswith(".lean"):
+                    continue
+                name = module_of(path, DELIVERY_ROOT)
+                if not name:
+                    raise Rejected("patches", f"the patches add {path}; the Lean files a delivery adds are modules under "
+                                              f"{DELIVERY_ROOT}/, with names Lean can read")
+                modules[name] = src / path
 
         verdict["stage"] = "lint"
         path = lean_path(model)
@@ -596,6 +607,8 @@ def admit(kit_path: Path, files: Path, kit_dir: Path, jobs: int) -> dict:
         tarball.unlink()
 
     src = kit_dir / "model"
+    if (src / ".git").is_dir() and git(*["rev-parse", "HEAD"], cwd=src)["stdout"].strip() != m["head"]:
+        shutil.rmtree(src)
     if not (src / ".git").is_dir():
         git_ok("init", "-q", str(src), cwd=kit_dir)
         git_ok("fetch", "-q", "--depth", "1", m["repo"], m["base"], cwd=src, timeout=1800)

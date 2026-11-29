@@ -1,8 +1,8 @@
 {
   "delivery": 2,
-  "solution": "import BrainChainKit.Challenge\nimport Blanc.Lift.Stock.Solver.PauseAgain\n\ntheorem OMA.solution : type_of% @BrainChainKit.Stock.pause_requires_role :=\n  @Blanc.Lift.Stock.Solver.pause_role\n",
+  "solution": "import BrainChainKit.Challenge\nimport Solution.PauseAgain\n\ntheorem OMA.solution : type_of% @BrainChainKit.Stock.pause_requires_role :=\n  @Solution.pause_role\n",
   "patches": [
-    "4c5ea75d07334162f6ddc00b9aee2f309349b86a4a9fabc32fc7844948dfe13e"
+    "ee4838fb78776fc74123149bf0c6d05237b1255c1b5a02e8e84579961a0a1bd2"
   ],
-  "tree": "82d48007a25cc07951088f510a941222ffe570f6"
+  "tree": "1fcedaf6b8520d5da196cb8fea9fe1825215466c"
 }

@@ -1,0 +1,26 @@
+From 8888f4e10e749e27b59b3b1e95f12b4b4de78698 Mon Sep 17 00:00:00 2001
+From: solver <solver@example.com>
+Date: Sun, 29 Nov 2026 17:06:39 +0100
+Subject: [PATCH] add a module with a gap
+
+---
+ Solution/Gap.lean | 7 +++++++
+ 1 file changed, 7 insertions(+)
+ create mode 100644 Solution/Gap.lean
+
+diff --git a/Solution/Gap.lean b/Solution/Gap.lean
+new file mode 100644
+index 0000000..e567c9c
+--- /dev/null
++++ b/Solution/Gap.lean
+@@ -0,0 +1,7 @@
++import Blanc.Lift.Stock.Pause
++
++namespace Solution
++
++theorem gap : (1 : Nat) = 2 := sorry
++
++end Solution
+-- 
+2.50.1 (Apple Git-155)
+
