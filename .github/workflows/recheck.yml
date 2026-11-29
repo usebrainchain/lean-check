@@ -1,0 +1,239 @@
+name: recheck
+run-name: ${{ inputs.verdict && 'recheck a verdict' || github.event.head_commit.message || github.event.pull_request.title }}
+
+# Run by hand, it re-checks one signed verdict on GitHub's runners. On every push and pull request it re-checks the
+# six test cases in test/cases.json the same way.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      verdict:
+        description: The signed verdict, as a decision record, its oracle or the check's answer; an https URL or the JSON itself
+        required: true
+        type: string
+      proof:
+        description: The Lean file the verdict names, as an https URL or pr:<number> for a Left to Solve pull request; empty to read it from the record
+        required: false
+        type: string
+      checker:
+        description: The address the verdict must recover to; empty for BrainChain's published checker
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  unit:
+    if: github.event_name != 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+      - run: npm ci
+      - run: npm test
+
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      checks: ${{ steps.plan.outputs.checks }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: plan
+        env:
+          VERDICT: ${{ inputs.verdict }}
+          PROOF: ${{ inputs.proof }}
+          CHECKER: ${{ inputs.checker }}
+        run: |
+          python3 -I - >> "$GITHUB_OUTPUT" <<'EOF'
+          import json, os
+          if os.environ["GITHUB_EVENT_NAME"] == "workflow_dispatch":
+              checks = [{"id": "verdict", "name": "recheck", "verdict": os.environ["VERDICT"], "proof": os.environ["PROOF"],
+                         "checker": os.environ["CHECKER"], "test": False}]
+          else:
+              cases = json.load(open("test/cases.json"))
+              checks = [{"id": c["id"], "name": c["name"], "verdict": f"test/verdicts/{c['id']}.json", "proof": c["proof"],
+                         "checker": cases["checker"], "test": True} for c in cases["cases"]]
+          print("checks=" + json.dumps(checks))
+          EOF
+
+  check:
+    needs: plan
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.checks) }}
+    env:
+      VERDICT: ${{ matrix.verdict }}
+      PROOF: ${{ matrix.proof }}
+      CHECKER: ${{ matrix.checker }}
+      # Only raises the rate limit for pr:<number>; recheck sends it to api.github.com and nowhere else.
+      GITHUB_TOKEN: ${{ github.token }}
+      # Where the image keeps formal-conjectures, so that image/session.py runs here unchanged.
+      FC: /home/lean/fc
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+      - run: npm ci
+
+      - name: Verify the signature and the file
+        id: pins
+        run: |
+          mkdir -p out
+          node host/recheck.mjs --verify-only ${CHECKER:+--checker "$CHECKER"} "$VERDICT" ${PROOF:+"$PROOF"} > out/pins.json
+          commit=$(jq -r .commit out/pins.json)
+          [[ "$commit" =~ ^[0-9a-f]{40}$ ]] || { echo "the verdict pins no commit"; exit 1; }
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+
+      # Without formal-conjectures here, a file the rules reject is decided in seconds; any other ends undecided.
+      - name: Re-check by the rules alone
+        id: rules
+        run: |
+          set +e
+          node host/recheck.mjs --native ${CHECKER:+--checker "$CHECKER"} "$VERDICT" ${PROOF:+"$PROOF"} > out/recheck.json
+          echo "code=$?" >> "$GITHUB_OUTPUT"
+
+      - name: Get formal-conjectures as the image does
+        if: steps.rules.outputs.code == '2'
+        env:
+          COMMIT: ${{ steps.pins.outputs.commit }}
+        run: |
+          sudo install -d -o "$(id -u)" -g "$(id -g)" /home/lean
+          git init -q "$FC"
+          git -C "$FC" fetch -q --depth 1 https://github.com/google-deepmind/formal-conjectures "$COMMIT"
+          git -C "$FC" checkout -q FETCH_HEAD
+          test "$(git -C "$FC" rev-parse HEAD)" = "$COMMIT"
+
+      - name: Restore toolchain and packages
+        id: deps
+        if: steps.rules.outputs.code == '2'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.elan
+            /home/lean/fc/.lake/packages
+          key: lean-deps-v1-${{ steps.pins.outputs.commit }}
+
+      - name: Install elan as the image pins it
+        if: steps.rules.outputs.code == '2'
+        run: |
+          if [ ! -x "$HOME/.elan/bin/elan" ]; then
+            version=$(sed -n 's/^ARG ELAN_VERSION=//p' image/Dockerfile)
+            sum=$(sed -n 's/^ARG ELAN_SHA256=//p' image/Dockerfile)
+            curl -sSfL -o /tmp/elan.tar.gz "https://github.com/leanprover/elan/releases/download/v${version}/elan-x86_64-unknown-linux-gnu.tar.gz"
+            echo "${sum}  /tmp/elan.tar.gz" | sha256sum -c -
+            tar -xzf /tmp/elan.tar.gz -C /tmp
+            /tmp/elan-init -y --no-modify-path --default-toolchain none
+          fi
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+          cd "$FC" && "$HOME/.elan/bin/lean" --version
+
+      - name: Get the Mathlib build
+        id: mathlib
+        if: steps.rules.outputs.code == '2'
+        working-directory: /home/lean/fc
+        run: lake exe cache get
+
+      - name: Restore the upstream build
+        if: steps.rules.outputs.code == '2'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: /home/lean/fc/.lake/build
+          key: lean-fc-v1-${{ steps.pins.outputs.commit }}-${{ github.run_id }}-${{ matrix.id }}
+          restore-keys: lean-fc-v1-${{ steps.pins.outputs.commit }}-
+
+      # Run only after a timeout, to tell a slow proof from a slow machine; the same file and pin as the image's.
+      - name: Get the reference proof
+        if: steps.rules.outputs.code == '2'
+        run: |
+          url=$(grep -o 'https://api.github.com/repositories/[^"]*' image/Dockerfile)
+          sum=$(jq -r .sha256 image/reference.json)
+          curl -sSfL -H 'Accept: application/vnd.github.raw+json' -H "Authorization: Bearer $GITHUB_TOKEN" -o image/reference.lean "$url"
+          echo "${sum}  image/reference.lean" | sha256sum -c -
+
+      - name: Re-check with Lean
+        id: lean
+        if: steps.rules.outputs.code == '2'
+        run: |
+          set +e
+          find "$FC/.lake/build" -name '*.olean' 2>/dev/null | wc -l > out/oleans-before
+          node host/recheck.mjs --native ${CHECKER:+--checker "$CHECKER"} "$VERDICT" ${PROOF:+"$PROOF"} > out/recheck.json
+          echo "code=$?" >> "$GITHUB_OUTPUT"
+
+      - name: Note new upstream build products
+        id: built
+        if: always() && steps.lean.outcome == 'success'
+        run: |
+          after=$( (find "$FC/.lake/build" -name '*.olean' 2>/dev/null || true) | wc -l)
+          [ "$after" -gt "$(cat out/oleans-before)" ] && echo "changed=true" >> "$GITHUB_OUTPUT" || true
+
+      - name: Save the upstream build
+        if: always() && steps.built.outputs.changed == 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: /home/lean/fc/.lake/build
+          key: lean-fc-v1-${{ steps.pins.outputs.commit }}-${{ github.run_id }}-${{ matrix.id }}
+
+      # Mathlib's own oleans stay out of the cache: `lake exe cache get` downloads them faster than actions/cache
+      # restores them, and the runner has no disk for an archive of them.
+      - name: Leave Mathlib's oleans out
+        if: always() && steps.mathlib.outcome == 'success' && steps.deps.outputs.cache-hit != 'true'
+        run: rm -rf "$FC/.lake/packages/mathlib/.lake/build/lib/lean/Mathlib" "$FC/.lake/packages/mathlib/.lake/build/ir/Mathlib"
+
+      - name: Save toolchain and packages
+        if: always() && steps.mathlib.outcome == 'success' && steps.deps.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.elan
+            /home/lean/fc/.lake/packages
+          key: lean-deps-v1-${{ steps.pins.outputs.commit }}
+
+      - name: Result
+        if: always() && steps.rules.outcome == 'success'
+        env:
+          RULES: ${{ steps.rules.outputs.code }}
+          LEAN: ${{ steps.lean.outputs.code }}
+          TEST: ${{ matrix.test }}
+        run: |
+          code=${LEAN:-$RULES}
+          python3 -I - "$code" out/recheck.json >> "$GITHUB_STEP_SUMMARY" <<'EOF'
+          import json, sys
+          code, report = int(sys.argv[1]), json.load(open(sys.argv[2]))
+          state = {0: "agrees", 1: "does not agree", 2: "undecided", 3: "the verdict does not stand"}.get(code, f"exit {code}")
+          print(f"## {report.get('decl', 'recheck')}: {state}\n")
+          if "error" in report:
+              print(report["error"], "\n")
+          for side in ("signed", "rerun"):
+              if side in report:
+                  print(f"**{side}**: {report[side]['outcome']} at {report[side]['stage']}: {report[side]['reason']}\n")
+          print("```json\n" + json.dumps(report, indent=2, ensure_ascii=False) + "\n```")
+          EOF
+          cat out/recheck.json
+          if [ "$TEST" = true ] && [ "$code" = 0 ]; then
+            jq -e '.rerun.reason == .signed.reason' out/recheck.json > /dev/null || { echo "the re-run's reason is not the case's"; exit 1; }
+          fi
+          exit "$code"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: recheck-${{ matrix.id }}
+          path: out/*.json
+          if-no-files-found: ignore
+          retention-days: 90

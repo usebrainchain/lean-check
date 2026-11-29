@@ -1,0 +1,14 @@
+{
+  "name": "lean-check",
+  "private": true,
+  "type": "module",
+  "description": "Re-check a signed verdict on a Lean proof of a pinned formal-conjectures statement.",
+  "license": "MIT",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "test": "node --test test/*.test.mjs"
+  },
+  "dependencies": {
+    "viem": "2.56.0"
+  }
+}

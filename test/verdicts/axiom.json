@@ -1,0 +1,5 @@
+{
+  "verdict": "{\"answer\":null,\"axioms\":null,\"checkedAt\":\"2026-11-29T00:00:00.000Z\",\"checker\":\"0x56684b34EC8727e118275849F8897387A084C586\",\"claim\":\"proof\",\"commit\":\"9097e2f90e66d2f6244209cb1c07f7120d17ec53\",\"decl\":\"RefactorableNumber.zelinsky_refactorable_progression_conjecture\",\"image\":null,\"kind\":\"proof\",\"lean\":\"v4.33.1\",\"outcome\":\"rejected\",\"proofSha256\":\"1ea34a78687aa9f7d1e3e26dcba9818d2fbf88261f4ba82cada88c8b6403a9a7\",\"reason\":\"lint: axiom is not allowed (4:1); axiom at the start of a line is not an allowed command (4:1)\",\"seconds\":null,\"stage\":\"lint\",\"task\":\"0x66b8e787e281d896fb20f52f0080c8f595cc3501e0bed119806e25d74fbffe13\",\"version\":1}",
+  "signature": "0x743ee2a16779e50bb02d98fd0849b9b733bb27a6bcac5a808500ba5c51ef017b0c40a2375861a8a8f665dc9dbdbca3fdca0c7f1760ef021e57b7f8b996bc8e9c1b",
+  "checker": "0x56684b34EC8727e118275849F8897387A084C586"
+}

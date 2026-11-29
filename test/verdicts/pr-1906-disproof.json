@@ -1,0 +1,5 @@
+{
+  "verdict": "{\"answer\":null,\"axioms\":[\"propext\",\"Classical.choice\",\"Quot.sound\"],\"checkedAt\":\"2026-11-29T00:00:00.000Z\",\"checker\":\"0x56684b34EC8727e118275849F8897387A084C586\",\"claim\":\"refutation\",\"commit\":\"9097e2f90e66d2f6244209cb1c07f7120d17ec53\",\"decl\":\"RudinsConjecture.rudins_conjecture_unique\",\"image\":null,\"kind\":\"disproof\",\"lean\":\"v4.33.1\",\"outcome\":\"accepted\",\"proofSha256\":\"73f27cfbc79d8735e1af23f99c1204227c1e5e054cbfa6188b12cfd1b550e15c\",\"reason\":\"the kernel accepts OMA.disproof as a refutation of the pinned statement RudinsConjecture.rudins_conjecture_unique\",\"seconds\":null,\"stage\":\"done\",\"task\":\"0xd4638f3c6a97d2f80e43cbe4d6abd456a8a5bfd31497e8bfdb8beb0a6f32bd1b\",\"version\":1}",
+  "signature": "0xb17919a5ce609e2ec19d9a33507dac56cc90d27fe17e7928f3620f91b824128c24c0cc424353b7953be2e6cbf21d6daf0ae960847944bfac719198d744dd8c191b",
+  "checker": "0x56684b34EC8727e118275849F8897387A084C586"
+}

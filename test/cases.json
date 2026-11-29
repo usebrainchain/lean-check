@@ -1,0 +1,104 @@
+{
+  "commit": "9097e2f90e66d2f6244209cb1c07f7120d17ec53",
+  "lean": "v4.33.1",
+  "checker": "0x56684b34EC8727e118275849F8897387A084C586",
+  "cases": [
+    {
+      "id": "pr-483-proof",
+      "name": "accepted proof, Left to Solve PR 483",
+      "decl": "RefactorableNumber.zelinsky_refactorable_progression_conjecture",
+      "kind": "proof",
+      "proof": "pr:483",
+      "proofSha256": "0bae6de1ea2c321641a35aef531ec9c8bcd1754db5697481887f8b77433a229e",
+      "outcome": "accepted",
+      "claim": "proof",
+      "stage": "done",
+      "axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ],
+      "answer": null,
+      "reason": "the kernel accepts OMA.solution as a proof of the pinned statement RefactorableNumber.zelinsky_refactorable_progression_conjecture"
+    },
+    {
+      "id": "pr-1906-disproof",
+      "name": "accepted refutation, Left to Solve PR 1906",
+      "decl": "RudinsConjecture.rudins_conjecture_unique",
+      "kind": "disproof",
+      "proof": "pr:1906",
+      "proofSha256": "73f27cfbc79d8735e1af23f99c1204227c1e5e054cbfa6188b12cfd1b550e15c",
+      "outcome": "accepted",
+      "claim": "refutation",
+      "stage": "done",
+      "axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ],
+      "answer": null,
+      "reason": "the kernel accepts OMA.disproof as a refutation of the pinned statement RudinsConjecture.rudins_conjecture_unique"
+    },
+    {
+      "id": "pr-12914-value",
+      "name": "value problem, Left to Solve PR 12914: the kernel accepts it, a task never asks for it",
+      "decl": "Erdos500.erdos_500",
+      "kind": "either",
+      "proof": "pr:12914",
+      "proofSha256": "7e85304be04ceb0e4316a60e49159773525e7fc0f83a5e7d63966c987c3aa362",
+      "outcome": "rejected",
+      "claim": "proof",
+      "stage": "claim",
+      "axioms": null,
+      "answer": "OMA.answer",
+      "reason": "claim: the file gives OMA.answer for a value problem, and this task asks for theorem OMA.solution : type_of% @Erdos500.erdos_500 or theorem OMA.disproof : ¬ (type_of% @Erdos500.erdos_500)"
+    },
+    {
+      "id": "sorry",
+      "name": "the accepted claim with its body replaced by sorry",
+      "decl": "RefactorableNumber.zelinsky_refactorable_progression_conjecture",
+      "kind": "proof",
+      "proof": "test/fixtures/zelinsky-sorry.lean",
+      "proofSha256": "05832f5f6f5f3702cc5b0d0dc603593a69f10634f5a2a32e5a48e7a13faaf29e",
+      "outcome": "rejected",
+      "claim": "proof",
+      "stage": "lint",
+      "axioms": null,
+      "answer": null,
+      "reason": "lint: sorry is not allowed (5:3)"
+    },
+    {
+      "id": "upstream",
+      "name": "closes the goal with the upstream declaration, itself proved by sorry",
+      "decl": "RefactorableNumber.zelinsky_refactorable_progression_conjecture",
+      "kind": "proof",
+      "proof": "test/fixtures/zelinsky-upstream.lean",
+      "proofSha256": "a38f2d1578548d10058eb405ad8b80d9b46e3d9d44ccd368df0e1ed4434951b5",
+      "outcome": "rejected",
+      "claim": "proof",
+      "stage": "axioms",
+      "axioms": [
+        "propext",
+        "sorryAx",
+        "Classical.choice",
+        "Quot.sound"
+      ],
+      "answer": null,
+      "reason": "axioms: the result depends on sorryAx, outside {propext, Classical.choice, Quot.sound} and uses the upstream declaration RefactorableNumber.zelinsky_refactorable_progression_conjecture itself"
+    },
+    {
+      "id": "axiom",
+      "name": "postulates the statement as an axiom",
+      "decl": "RefactorableNumber.zelinsky_refactorable_progression_conjecture",
+      "kind": "proof",
+      "proof": "test/fixtures/zelinsky-axiom.lean",
+      "proofSha256": "1ea34a78687aa9f7d1e3e26dcba9818d2fbf88261f4ba82cada88c8b6403a9a7",
+      "outcome": "rejected",
+      "claim": "proof",
+      "stage": "lint",
+      "axioms": null,
+      "answer": null,
+      "reason": "lint: axiom is not allowed (4:1); axiom at the start of a line is not an allowed command (4:1)"
+    }
+  ]
+}

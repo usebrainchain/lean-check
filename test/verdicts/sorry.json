@@ -1,0 +1,5 @@
+{
+  "verdict": "{\"answer\":null,\"axioms\":null,\"checkedAt\":\"2026-11-29T00:00:00.000Z\",\"checker\":\"0x56684b34EC8727e118275849F8897387A084C586\",\"claim\":\"proof\",\"commit\":\"9097e2f90e66d2f6244209cb1c07f7120d17ec53\",\"decl\":\"RefactorableNumber.zelinsky_refactorable_progression_conjecture\",\"image\":null,\"kind\":\"proof\",\"lean\":\"v4.33.1\",\"outcome\":\"rejected\",\"proofSha256\":\"05832f5f6f5f3702cc5b0d0dc603593a69f10634f5a2a32e5a48e7a13faaf29e\",\"reason\":\"lint: sorry is not allowed (5:3)\",\"seconds\":null,\"stage\":\"lint\",\"task\":\"0x5a81589359cee8e4425f881e9fbcbc056115530f47b0d36cbdb8a558b0efa51f\",\"version\":1}",
+  "signature": "0xd482ecd59fc9af354ab41771e0fe7f55691e39996d92a694adc712928f68a3fb08df0d0b4757c19db054df37666ee239570264d73bb0601481f2fd7518ae24331c",
+  "checker": "0x56684b34EC8727e118275849F8897387A084C586"
+}

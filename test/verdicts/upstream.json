@@ -1,0 +1,5 @@
+{
+  "verdict": "{\"answer\":null,\"axioms\":[\"propext\",\"sorryAx\",\"Classical.choice\",\"Quot.sound\"],\"checkedAt\":\"2026-11-29T00:00:00.000Z\",\"checker\":\"0x56684b34EC8727e118275849F8897387A084C586\",\"claim\":\"proof\",\"commit\":\"9097e2f90e66d2f6244209cb1c07f7120d17ec53\",\"decl\":\"RefactorableNumber.zelinsky_refactorable_progression_conjecture\",\"image\":null,\"kind\":\"proof\",\"lean\":\"v4.33.1\",\"outcome\":\"rejected\",\"proofSha256\":\"a38f2d1578548d10058eb405ad8b80d9b46e3d9d44ccd368df0e1ed4434951b5\",\"reason\":\"axioms: the result depends on sorryAx, outside {propext, Classical.choice, Quot.sound} and uses the upstream declaration RefactorableNumber.zelinsky_refactorable_progression_conjecture itself\",\"seconds\":null,\"stage\":\"axioms\",\"task\":\"0xb2b572abe66abba092a964aaaf7faef88a688025cc7dad74d05234ec676798b0\",\"version\":1}",
+  "signature": "0x323b1e98fca0f356ddf30563f97c2ee7efec1f3e5937040f14948e690c986978247c8b9531c642307e50e54388d1739665a2bf45bbe7adbb59ad63031487b7491c",
+  "checker": "0x56684b34EC8727e118275849F8897387A084C586"
+}

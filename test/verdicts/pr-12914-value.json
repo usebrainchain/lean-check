@@ -1,0 +1,5 @@
+{
+  "verdict": "{\"answer\":\"OMA.answer\",\"axioms\":null,\"checkedAt\":\"2026-11-29T00:00:00.000Z\",\"checker\":\"0x56684b34EC8727e118275849F8897387A084C586\",\"claim\":\"proof\",\"commit\":\"9097e2f90e66d2f6244209cb1c07f7120d17ec53\",\"decl\":\"Erdos500.erdos_500\",\"image\":null,\"kind\":\"either\",\"lean\":\"v4.33.1\",\"outcome\":\"rejected\",\"proofSha256\":\"7e85304be04ceb0e4316a60e49159773525e7fc0f83a5e7d63966c987c3aa362\",\"reason\":\"claim: the file gives OMA.answer for a value problem, and this task asks for theorem OMA.solution : type_of% @Erdos500.erdos_500 or theorem OMA.disproof : ¬ (type_of% @Erdos500.erdos_500)\",\"seconds\":null,\"stage\":\"claim\",\"task\":\"0xd41cb4bd3bd0b8f36eab815fa8e63176d54f5e6f067b89b5dd5db790cd505713\",\"version\":1}",
+  "signature": "0xc19049d7d541876e928f7bcef5f8202957a45a96a8172e1ef9f7eaefbcafeaf400ab97790313f1633ee722731d65d9e6754f0d137fcc908161817fc14ad47d681b",
+  "checker": "0x56684b34EC8727e118275849F8897387A084C586"
+}

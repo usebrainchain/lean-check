@@ -1,0 +1,5 @@
+{
+  "verdict": "{\"answer\":null,\"axioms\":[\"propext\",\"Classical.choice\",\"Quot.sound\"],\"checkedAt\":\"2026-11-29T00:00:00.000Z\",\"checker\":\"0x56684b34EC8727e118275849F8897387A084C586\",\"claim\":\"proof\",\"commit\":\"9097e2f90e66d2f6244209cb1c07f7120d17ec53\",\"decl\":\"RefactorableNumber.zelinsky_refactorable_progression_conjecture\",\"image\":null,\"kind\":\"proof\",\"lean\":\"v4.33.1\",\"outcome\":\"accepted\",\"proofSha256\":\"0bae6de1ea2c321641a35aef531ec9c8bcd1754db5697481887f8b77433a229e\",\"reason\":\"the kernel accepts OMA.solution as a proof of the pinned statement RefactorableNumber.zelinsky_refactorable_progression_conjecture\",\"seconds\":null,\"stage\":\"done\",\"task\":\"0x6ba50191f0f53d564988df91a9b529fc7b5b5b044b916e6e4b2bbe601ff56609\",\"version\":1}",
+  "signature": "0x2b4fa5f83d5ffd774467099105d929fbbaf43e529097c94ccd6ee794bc3809be07cbc9b911dbe2044e89012c26b6bf3c74b49607bbc8641c6a5676a51770385c1c",
+  "checker": "0x56684b34EC8727e118275849F8897387A084C586"
+}
