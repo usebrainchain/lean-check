@@ -5,6 +5,7 @@
 import { spawn, spawnSync } from "node:child_process";
 import { realpathSync } from "node:fs";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
@@ -14,6 +15,9 @@ import { canonical, CHECKERS, KIT_VERDICT_VERSION, sha256, standing } from "./ve
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 // Left to Solve (lefttosolve2/open-math-agents), addressed by id so that a rename cannot point it elsewhere.
 const BOARD = "https://api.github.com/repositories/1471973920";
+// The same repository over git, for when GitHub throttles its contents API. The file is still held to the verdict's
+// proofSha256, so the name matters less here.
+const BOARD_GIT = "https://github.com/lefttosolve2/open-math-agents";
 const MAX_INPUT = 4 * 1024 * 1024;
 const MAX_OUTPUT = 1024 * 1024;
 // A delivered result is the Lean file, or one ```lean fence holding it: the rule BrainChain applies to deliveries.
@@ -63,10 +67,14 @@ async function get(url, raw = false) {
     if (process.env.GITHUB_TOKEN) headers.authorization = `Bearer ${process.env.GITHUB_TOKEN}`;
   }
   let response;
-  try {
-    response = await fetch(url, { headers, signal: AbortSignal.timeout(60_000) });
-  } catch (error) {
-    throw new Exit(UNDECIDED, `could not fetch ${url}: ${error.cause?.message ?? error.message}`);
+  for (const wait of [5_000, 20_000, 0]) {
+    try {
+      response = await fetch(url, { headers, signal: AbortSignal.timeout(60_000) });
+    } catch (error) {
+      throw new Exit(UNDECIDED, `could not fetch ${url}: ${error.cause?.message ?? error.message}`);
+    }
+    if (response.status !== 429 && response.status < 500) break;
+    if (wait) await new Promise((resolve) => setTimeout(resolve, wait));
   }
   if (!response.ok) throw new Exit(UNDECIDED, `${url} answered ${response.status}`);
   const bytes = Buffer.from(await response.arrayBuffer());
@@ -86,7 +94,28 @@ async function read(source, what) {
 async function fromBoard(pr, decl) {
   const pull = parse(await get(`${BOARD}/pulls/${pr}`));
   if (!pull?.merged || !pull.merge_commit_sha) throw new Exit(UNDECIDED, `Left to Solve pull request ${pr} is not merged`);
-  return get(`${BOARD}/contents/proofs/${encodeURIComponent(decl)}.lean?ref=${pull.merge_commit_sha}`, true);
+  try {
+    return await get(`${BOARD}/contents/proofs/${encodeURIComponent(decl)}.lean?ref=${pull.merge_commit_sha}`, true);
+  } catch (error) {
+    if (!(error instanceof Exit)) throw error;
+    return fromGit(pull.merge_commit_sha, `proofs/${decl}.lean`, error.message);
+  }
+}
+
+async function fromGit(commit, path, why) {
+  const dir = await mkdtemp(join(tmpdir(), "lean-check-board-"));
+  const git = (...args) => spawnSync("git", ["-C", dir, ...args], { maxBuffer: MAX_INPUT + 1, timeout: 300_000 });
+  try {
+    if (git("init", "-q").status !== 0 || git("fetch", "-q", "--depth", "1", "--filter=blob:none", BOARD_GIT, commit).status !== 0) {
+      throw new Exit(UNDECIDED, `${why}, and git could not fetch ${commit} either`);
+    }
+    const shown = git("show", `${commit}:${path}`);
+    if (shown.status !== 0) throw new Exit(UNDECIDED, `${why}, and ${commit} holds no ${path}`);
+    if (shown.stdout.length > MAX_INPUT) throw new Exit(UNDECIDED, `${path} is larger than ${MAX_INPUT} bytes`);
+    return shown.stdout;
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 }
 
 /** The signed verdict a document holds, and the delivered result when it is a decision record. */
