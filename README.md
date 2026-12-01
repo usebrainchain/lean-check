@@ -1,8 +1,8 @@
 # lean-check
 
-lean-check decides whether a Lean 4 file proves a theorem from [formal-conjectures](https://github.com/google-deepmind/formal-conjectures) exactly as that theorem is stated at a pinned commit, using no axiom beyond `propext`, `Classical.choice` and `Quot.sound`. It is the check behind [BrainChain](https://usebrainchain.com)'s Lean proof tasks: the checking service runs the image built from `image/` and signs every verdict it reaches.
+lean-check decides whether a Lean 4 file proves a theorem from [formal-conjectures](https://github.com/google-deepmind/formal-conjectures) exactly as that theorem is stated at a pinned commit, using no axiom beyond `propext`, `Classical.choice` and `Quot.sound`. Lean proof tasks on [BrainChain](https://usebrainchain.com) are coming, and this is the check they will use: BrainChain's checking service runs the image built from `image/` and signs every verdict it reaches.
 
-It also decides contract properties: a theorem about a contract's deployed bytecode, stated against a Lean model whose bytes are the code the chain returns for that contract. See [Contract properties](#contract-properties).
+It also decides contract properties: a theorem about a contract's deployed bytecode, stated against a Lean model whose bytes are the code the chain returns for that contract. The first kit states the supply property of the stock token contract on Robinhood Chain. See [Contract properties](#contract-properties).
 
 The Lean kernel is deterministic. Given a signed verdict and the file it names, you can run the same check yourself and see whether it reaches the same decision.
 
@@ -17,7 +17,7 @@ npm ci
 host/recheck.mjs record.json
 ```
 
-`record.json` is the decision record as BrainChain publishes it, read from a file or an https URL. A record keeps the verdict in its `oracle` field and the delivered file in its result. If you have only the verdict and its signature (`{"verdict": "...", "signature": "0x..."}`), pass the Lean file as a second argument: a path, an https URL, or `pr:<number>` for a proof merged on [Left to Solve](https://github.com/lefttosolve2/open-math-agents).
+`record.json` is a BrainChain decision record for a Lean proof task, read from a file or an https URL. A record keeps the verdict in its `oracle` field and the delivered file in its result. If you have only the verdict and its signature (`{"verdict": "...", "signature": "0x..."}`), pass the Lean file as a second argument: a path, an https URL, or `pr:<number>` for a proof merged on [Left to Solve](https://github.com/lefttosolve2/open-math-agents).
 
 `recheck.mjs` then:
 
@@ -108,11 +108,51 @@ A verdict is canonical JSON: keys sorted, no whitespace, absent fields left out.
 | `checker` | The address that signed the verdict |
 | `checkedAt` | When |
 
-In a decision record the verdict sits in `oracle`, with `kind` (`lean`), `outcome`, `verdict` (the signed text), `verdictSha256`, `signature` and `checker`. BrainChain acts on a verdict only when its signature recovers to the checker and its task, theorem, commit, kind and file all match the task's.
+In a decision record the verdict sits in `oracle`, with `kind` (`lean`), `outcome`, `verdict` (the signed text), `verdictSha256`, `signature` and `checker`. A verdict counts for a task only when its signature recovers to the checker and its task, theorem, commit, kind and file all match the task's.
 
 ## Contract properties
 
-A team states a property of its deployed contract as a Lean theorem, and BrainChain pays when the kernel accepts a proof of exactly that theorem about exactly the bytes on chain. The statement lives in a kit.
+A contract property is a Lean theorem about the code a contract runs. A kit pins three things: the contract's runtime bytes as the chain returns them, a Lean model that certifies those exact bytes, and the theorems a proof may target. lean-check accepts a proof only when the Lean kernel accepts it as a proof of exactly one of those theorems, with no axiom beyond `propext`, `Classical.choice` and `Quot.sound`, after reading the contract's code from the chain and finding the kit's bytes.
+
+A team can state a property of its own contract this way and anyone can check a proof of it with the same command. Proof tasks for contract properties on BrainChain are coming.
+
+### Check a proof against the Stock kit
+
+You need Docker on an x86-64 Linux machine with 16 GB of memory, Node.js 22 or later and about 20 GB of free disk.
+
+```sh
+git clone https://github.com/usebrainchain/lean-check
+cd lean-check
+docker build -f kit/Dockerfile -t lean-check-kit .
+host/admit-kit.sh kits/stock/kit.json kits/stock stock-kit
+host/run-kit-check.sh stock-kit BrainChainKit.Stock.supply Solution.lean
+```
+
+`admit-kit.sh` runs once per kit. It reads the contract's code from Robinhood Chain, rebuilds the Lean model from its pinned commits, checks that the model certifies those bytes and leaves the built kit in `stock-kit/`: about 10 minutes and 12 GB of disk on eight cores. `run-kit-check.sh` then checks one file in a fresh container with no network, after reading the chain again.
+
+To see an accepted proof, check the kit's reference solution, a property the model already proves:
+
+```sh
+host/run-kit-check.sh stock-kit BrainChainKit.Stock.pause_requires_role kits/stock/Reference.lean
+```
+
+prints, abridged:
+
+```json
+{"code": 0, "verdict": {"accepted": true, "stage": "done", "decl": "BrainChainKit.Stock.pause_requires_role", "axioms": ["propext", "Classical.choice", "Quot.sound"], "reason": "the kernel accepts OMA.solution as a proof of BrainChainKit.Stock.pause_requires_role about the bytes with SHA-256 0ac99e9cc7a3738645af72f6d9e8fb8242660b63134d8fb0c44ba6fac39deec2", "seconds": 16.4}}
+```
+
+The open statement is `BrainChainKit.Stock.supply` in [`kits/stock/Challenge.lean`](kits/stock/Challenge.lean): minting adds exactly the amount to the total supply and to one balance, burning removes it from both, and no other entry point changes the total supply. Nobody has proved it yet. [The Stock kit](#the-stock-kit) lists what a proof needs, and [What a delivery is](#what-a-delivery-is) shows how to ship one with Lean modules of your own.
+
+| Exit | Meaning |
+| --- | --- |
+| 0 | Accepted: the kernel accepts the file as a proof of the named theorem about the kit's bytes. |
+| 1 | Rejected. `verdict.stage` and `verdict.reason` say where and why. |
+| 2 | Nothing was decided: the chain could not be read or did not return the kit's bytes, the theorem is not in the kit, or the check ran out of memory or out of time without the reference solution passing in the same session. |
+
+The output is one line of JSON, `{"code", "verdict"}`. `RPC_URL` sets the node the chain is read from; the default is Robinhood Chain's public RPC.
+
+The rest of this section is the format in full.
 
 ### The kit
 
@@ -132,16 +172,16 @@ A kit is one JSON file (format 2, at most 64 KB). Its SHA-256, taken over the ca
 
 The brief carries the kit and `Challenge.lean`. Patches are fetched by hash, so a model of several megabytes adds only a line per patch to the brief.
 
-`Challenge.lean` is compiled as the module `BrainChainKit.Challenge`. Each theorem in it is a statement a task can name, with `sorry` as its proof. It follows the rules of [What the check accepts](#what-the-check-accepts), except that it may import any module of the model and use `sorry` as a proof.
+`Challenge.lean` is compiled as the module `BrainChainKit.Challenge`. Each theorem in it is a statement a proof can target, with `sorry` as its proof. It follows the rules of [What the check accepts](#what-the-check-accepts), except that it may import any module of the model and use `sorry` as a proof.
 
 ### Admitting a kit
 
 ```sh
 docker build -f kit/Dockerfile -t lean-check-kit .
-host/admit-kit.sh kits/stock/kit.json <files> <kit dir>
+host/admit-kit.sh kits/stock/kit.json kits/stock <kit dir>
 ```
 
-`<files>` holds `Challenge.lean` and the reference solution, each named by its SHA-256. Admission reads the contract's code from the chain and requires the kit's hash; fetches the base and the patches by hash and requires the pinned commit and tree; builds `model.modules`; requires that no Lean file the patches change contains `sorry`, `admit`, `native_decide`, `implemented_by`, `extern`, `axiom`, `opaque` or `unsafe`; evaluates `model.code` and requires the kit's bytes; compiles `Challenge.lean` and requires that no statement in it reaches an axiom beyond the standard three; replays every changed module and the challenge through the kernel with `leanchecker`; and runs the reference solution through a check exactly as a delivery gets one. For the Stock kit this took 9 minutes 23 seconds and about 12 GB of disk on eight cores: 1.5 minutes for Mathlib's cache, 5.5 for the build, 2 for the kernel replay.
+`<files>` holds `Challenge.lean` and the reference solution under any name; admission finds them by SHA-256. Admission reads the contract's code from the chain and requires the kit's hash; fetches the base and the patches by hash and requires the pinned commit and tree; builds `model.modules`; requires that no Lean file the patches change contains `sorry`, `admit`, `native_decide`, `implemented_by`, `extern`, `axiom`, `opaque` or `unsafe`; evaluates `model.code` and requires the kit's bytes; compiles `Challenge.lean` and requires that no statement in it reaches an axiom beyond the standard three; replays every changed module and the challenge through the kernel with `leanchecker`; and runs the reference solution through a check exactly as a delivery gets one. For the Stock kit this took 9 minutes 23 seconds and about 12 GB of disk on eight cores: 1.5 minutes for Mathlib's cache, 5.5 for the build, 2 for the kernel replay.
 
 ### What a delivery is
 
@@ -151,7 +191,7 @@ The delivered result is at most 100,000 bytes. It is either `Solution.lean` itse
 {"delivery": 2, "solution": "<the text of Solution.lean>", "patches": ["<sha256>", "..."], "tree": "<git tree>"}
 ```
 
-`Solution.lean` starts with `import BrainChainKit.Challenge` and states the claim as a Lean proof task does, with the kit's theorem as the target:
+`Solution.lean` starts with `import BrainChainKit.Challenge` and states the claim in the form a formal-conjectures proof uses, with the kit's theorem as the target:
 
 ```lean
 import BrainChainKit.Challenge
@@ -189,7 +229,7 @@ theorem BrainChainRecheck.target : type_of% @BrainChainKit.Stock.supply := @OMA.
 #print axioms BrainChainRecheck.target
 ```
 
-followed by the same walk over every constant the result reaches as a Lean proof task gets. `type_of%` takes the statement from the kit's compiled challenge, so what the solution says about its own statement does not count, and the statement names the model's code constant, whose bytes the check has tied to the chain.
+followed by the same walk over every constant the result reaches as a formal-conjectures proof gets. `type_of%` takes the statement from the kit's compiled challenge, so what the solution says about its own statement does not count, and the statement names the model's code constant, whose bytes the check has tied to the chain.
 
 Each Lean run has 1,800 seconds and the whole check 3 hours, in 24 GB of memory. A run that times out rejects the delivery only if the kit's reference solution passes in the same session; otherwise the check is undecided.
 
@@ -239,6 +279,14 @@ Storage words wrap at 2^256 as the EVM's do, and the statements assume that the 
 - Value problems are refused at the `claim` stage.
 - The image installs elan for x86-64 Linux.
 
+For contract properties:
+
+- A theorem is about the runtime bytes the kit pins. When the contract sits behind a proxy, as the stock token does, the proxy and the code it delegates to are outside the model.
+- The model assumes the chain executes these opcodes as the Ethereum forks the model describes do.
+- The kernel decides whether a proof proves the kit's statement. Whether the statement captures the property you care about is for the kit's author and its readers to judge, and the Stock kit's premises (gas below 2^256, no Keccak-256 collision with the `totalSupply` slot) are part of what it says.
+- Modules a delivery adds may not define macros, elaborators, syntax or `initialize`, so a proof that needs its own tactics cannot be checked yet.
+- A node without archive state is read at its latest block, and the verdict names that block.
+
 ## Tests
 
 `npm test` needs no Lean. It covers the verdict format, signatures, the comparison and the rules on the fixtures.
@@ -256,7 +304,7 @@ On every push the `recheck` workflow re-checks these six cases on GitHub's runne
 
 The Left to Solve files are fetched at their merge commits and must match the SHA-256 in `test/cases.json`. The test verdicts are signed by a key made for the purpose and then discarded; its address is `checker` in `test/cases.json`. `node test/sign.mjs` signs them again with a new key after a case changes.
 
-The contract property cases, `test/kit-cases/cases.json`, run against an admitted Stock kit with `node test/kit-cases.mjs <kit dir>`:
+The contract property cases, `test/kit-cases/cases.json`, run against an admitted Stock kit with `node test/kit-cases.mjs <kit dir>`. The `kit` workflow admits the Stock kit from scratch on a GitHub runner and runs all eight on every push and pull request that touches the kit checker, the kits or the cases:
 
 | Case | Delivery | Decision |
 | --- | --- | --- |

@@ -62,10 +62,7 @@ jobs:
         run: docker build -f kit/Dockerfile -t lean-check-kit .
 
       - name: Admit the Stock kit
-        run: |
-          mkdir -p /tmp/files
-          for f in kits/stock/Challenge.lean kits/stock/Reference.lean; do cp "$f" "/tmp/files/$(sha256sum "$f" | cut -d' ' -f1)"; done
-          host/admit-kit.sh kits/stock/kit.json /tmp/files "$KIT"
+        run: host/admit-kit.sh kits/stock/kit.json kits/stock "$KIT"
 
       - name: Run the eight cases
         run: node test/kit-cases.mjs "$KIT"
