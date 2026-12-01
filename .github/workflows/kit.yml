@@ -1,0 +1,86 @@
+name: kit
+run-name: ${{ github.event.head_commit.message || github.event.pull_request.title || 'stock kit cases' }}
+
+# Admits the Stock kit from scratch on a GitHub runner (chain read, model fetched by hash, built, kernel replay,
+# reference solution) and runs the eight contract property cases in test/kit-cases/cases.json against it.
+on:
+  push:
+    branches: [main]
+    paths:
+      - kit/**
+      - kits/**
+      - image/check.py
+      - host/chain.mjs
+      - host/admit-kit.sh
+      - host/run-kit-check.sh
+      - test/kit-cases/**
+      - test/kit-cases.mjs
+      - .github/workflows/kit.yml
+  pull_request:
+    paths:
+      - kit/**
+      - kits/**
+      - image/check.py
+      - host/chain.mjs
+      - host/admit-kit.sh
+      - host/run-kit-check.sh
+      - test/kit-cases/**
+      - test/kit-cases.mjs
+      - .github/workflows/kit.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  stock:
+    name: stock kit, eight cases
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      # A hosted runner has 4 CPUs and 16 GB; the service's limits are 6 CPUs and 24 GB.
+      LEAN_CHECK_CPUS: 4
+      LEAN_CHECK_MEMORY: 14g
+      REPLAY_JOBS: 2
+    steps:
+      # The admitted kit takes about 12 GB; the runner's preinstalled SDKs make room for it.
+      - name: Free disk
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          mkdir -p "$HOME/kit" && echo "KIT=$HOME/kit" >> "$GITHUB_ENV"
+          df -h /
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+      - run: npm ci
+
+      - name: Build the kit checker
+        run: docker build -f kit/Dockerfile -t lean-check-kit .
+
+      - name: Admit the Stock kit
+        run: |
+          mkdir -p /tmp/files
+          for f in kits/stock/Challenge.lean kits/stock/Reference.lean; do cp "$f" "/tmp/files/$(sha256sum "$f" | cut -d' ' -f1)"; done
+          host/admit-kit.sh kits/stock/kit.json /tmp/files "$KIT"
+
+      - name: Run the eight cases
+        run: node test/kit-cases.mjs "$KIT"
+
+      - name: Keep the logs
+        if: always()
+        run: |
+          mkdir -p out
+          cp -r "$KIT/logs" out/ 2>/dev/null || true
+          cp "$KIT/reference.json" out/ 2>/dev/null || true
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: stock-kit
+          path: out
+          if-no-files-found: ignore
+          retention-days: 30
