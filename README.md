@@ -4,6 +4,8 @@ lean-check decides whether a Lean 4 file proves a theorem from [formal-conjectur
 
 It also decides contract properties: a theorem about a contract's deployed bytecode, stated against a Lean model whose bytes are the code the chain returns for that contract. The first kit states the supply property of the stock token contract on Robinhood Chain. See [Contract properties](#contract-properties).
 
+And it checks explanations of accepted proofs: each step must cite something the proof uses and the kernel accepts as proving exactly what the step claims. See [Explained proofs](#explained-proofs).
+
 The Lean kernel is deterministic. Given a signed verdict and the file it names, you can run the same check yourself and see whether it reaches the same decision.
 
 ## Re-check a verdict
@@ -270,7 +272,51 @@ Storage words wrap at 2^256 as the EVM's do, and the statements assume that the 
 
 `pause_requires_role` is the kit's reference, solved by `kits/stock/Reference.lean`.
 
-## Check an explanation of a proof
+## Explained proofs
+
+An accepted proof settles that a theorem holds. An explanation tells a reader how, and lean-check holds it to the proof: every step must cite a theorem or a named `have` the proof really uses and state in Lean what the step claims, and the kernel must accept the cited term as a proof of exactly that claim. A step that claims more than the proof contains fails, and the report prints what the cited term does prove.
+
+### Check an explanation
+
+You need the image from [Check a proof before you deliver it](#check-a-proof-before-you-deliver-it).
+
+```sh
+docker build -t lean-check image
+docker run --rm --entrypoint cat lean-check /opt/lean-check/reference.lean > proof.lean
+host/run-explain.sh lean-check RefactorableNumber.zelinsky_refactorable_progression_conjecture proof.lean examples/zelinsky/explanation.md
+```
+
+The second line copies out the proof the examples explain, Left to Solve PR 483, which the image keeps as its reference. `run-explain.sh` re-checks the proof exactly as `run-check.sh` does, since an explanation is only of an accepted proof, then checks the explanation step by step with no model involved. Each example takes about 35 seconds on a GitHub runner once formal-conjectures is built, the proof's re-check included.
+
+| Exit | Meaning |
+| --- | --- |
+| 0 | Passed: every step's claim is proved by what it cites, and every part of the proof is explained or skipped with a reason. |
+| 1 | Failed. The report names each failing step and why. |
+| 2 | Nothing was decided: the proof check could not finish, a Lean run ran out of memory, or the checker crashed. |
+
+The JSON report goes to standard output and a readable one to standard error. `examples/zelinsky/unproved-step.md` drops the hypothesis n₀ < p from the step about coprimality and fails there (abridged):
+
+```text
+explanation of RefactorableNumber.zelinsky_refactorable_progression_conjecture (proof 0bae6de1ea2c): FAILED
+  [ok  ] step 1 What is proved
+         cites OMA.solution (theorem, the proof's own theorem, BrainChainRecheckProof)
+         kernel: proves the claim as stated; axioms propext, Classical.choice, Quot.sound
+  [ok  ] step 2 Choose a prime
+         cites Nat.exists_prime_gt_modEq_one (theorem, named in the proof, Mathlib.NumberTheory.PrimesCongruentOne)
+         kernel: proves the claim as stated; axioms propext, Classical.choice, Quot.sound
+  [FAIL] step 3 The two factors share no prime
+         cites OMA.solution/hcop (have, inside the proof, BrainChainRecheckProof)
+         the cited term proves the statement shown as cited, not the claim
+         claim:    ∀ (n₀ : ℕ), 0 < n₀ → ∀ (p : ℕ), Nat.Prime p → n₀.Coprime (p ^ (p - 1))
+         cited:    ∀ (n₀ : ℕ), 1 ≤ n₀ → ∀ (p : ℕ), Nat.Prime p → n₀ < p → n₀.Coprime (p ^ (p - 1))
+  ...
+  coverage: 8 explained, 17 skipped, 1 missing, of 26
+    missing OMA.solution/hcop
+```
+
+`explanation.md` passes; `cites-outside-the-proof.md` cites the open statement, a library theorem the proof never uses, an axiom, a `have` the proof does not have and a lemma that does not exist, and fails on each.
+
+### Writing one
 
 An explanation is a Markdown file that walks a reader through an accepted proof. Each step ends in a `lean step` block that names what the step rests on and states, in Lean, what it claims:
 
@@ -287,11 +333,7 @@ claim: ∀ (p : ℕ), Nat.Prime p → 2 ≤ p → (p ^ (p - 1)).divisors.card = 
 
 `cites` is a theorem (`Nat.ModEq.mul_left`) or a named `have` inside one of the proof's own theorems (`OMA.solution/hcard`, or `OMA.solution/h#2` when the name repeats). A `lean explains` block pins the theorem, the commit and the proof's SHA-256, and may `open` namespaces for the claims. A `lean skip` block lists, one per line, what the explanation leaves out and why.
 
-```sh
-host/run-explain.sh lean-check RefactorableNumber.zelinsky_refactorable_progression_conjecture proof.lean examples/zelinsky/explanation.md
-```
-
-The check first re-checks the proof as `run-check.sh` does; an explanation is only of an accepted proof. It then decides, with no model involved:
+### What is checked
 
 | Check | Fails when |
 | --- | --- |
@@ -302,11 +344,13 @@ The check first re-checks the proof as `run-check.sh` does; an explanation is on
 | Used | the proof does not depend on the cited theorem |
 | Coverage | one of the proof's own theorems or named haves, or a library theorem its text names, is neither explained nor skipped; the conclusion is skipped or unexplained; more than half of the proof's own theorems and haves are skipped |
 
-Each step's report says whether the claim matched as stated or only after unfolding definitions, and on a mismatch prints the statement the cited term does prove. The JSON report goes to standard output and a readable one to standard error. Exit 0 passed, 1 failed, 2 undecided. Until an image is built with it, `run-explain.sh` mounts `image/explain.py` from the checkout.
+Each step's report says whether the claim matched as stated or only after unfolding definitions. Until an image is built with it, `run-explain.sh` mounts `image/explain.py` from the checkout.
 
-`examples/zelinsky/` explains Left to Solve PR 483 (`/opt/lean-check/reference.lean` in the image): `explanation.md` passes; `unproved-step.md` drops the hypothesis n₀ < p from one step and fails there; `cites-outside-the-proof.md` cites the open statement, an unused library theorem, an axiom, a missing `have` and a missing lemma, and fails on each. Each takes about 45 seconds on a warm host.
+### Limits of the explanation check
 
-The check cannot tell whether a step's prose says what its claim says, or whether the explanation is any good to read.
+- It cannot tell whether a step's prose says what its claim says, or whether the explanation reads well. Each claim sits verbatim under its prose so a reader can compare them.
+- An explanation is at most 60,000 bytes and 100 steps, and a claim at most 2,000 characters.
+- Each Lean run has 1,200 seconds; an explanation whose claims take longer fails.
 
 ## Limits
 
@@ -356,6 +400,14 @@ The contract property cases, `test/kit-cases/cases.json`, run against an admitte
 | `challenge-used` | the kit's own sorry'd statement | rejected at `axioms` |
 
 `npm test` covers the kit format, deliveries, the kit lint, the chain read and version 2 verdicts without Lean.
+
+The `explain` workflow checks the three explanations in `examples/zelinsky/` against Left to Solve PR 483 on a GitHub runner, on every push and pull request that touches the explanation checker, the examples or the cases (`test/explain-cases/cases.json`; locally `python3 -I test/explain-cases.py proof.lean --image lean-check`):
+
+| Case | Decision |
+| --- | --- |
+| `explanation` | passes |
+| `unproved-step` | fails at the step citing `OMA.solution/hcop`: without n₀ < p the claim is not what the `have` proves |
+| `cites-outside-the-proof` | fails at all five steps |
 
 ## Layout
 
