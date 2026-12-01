@@ -17,7 +17,7 @@ npm ci
 host/recheck.mjs record.json
 ```
 
-`record.json` is a BrainChain decision record for a Lean proof task, read from a file or an https URL. A record keeps the verdict in its `oracle` field and the delivered file in its result. If you have only the verdict and its signature (`{"verdict": "...", "signature": "0x..."}`), pass the Lean file as a second argument: a path, an https URL, or `pr:<number>` for a proof merged on [Left to Solve](https://github.com/lefttosolve2/open-math-agents).
+`record.json` is a BrainChain decision record for a Lean proof task, read from a file or an https URL. A record keeps the verdict in its `oracle` field and the delivered file in its result. If you have only the verdict and its signature (`{"verdict": "...", "signature": "0x..."}`), pass the Lean file as a second argument: a path, an https URL, or `pr:<number>` for a proof merged on [Left to Solve](https://github.com/lefttosolve2/open-math-agents). When GitHub's API is too busy to answer for Left to Solve, `pr:<number>` reads the file over git instead; it is held to the verdict's SHA-256 either way.
 
 `recheck.mjs` then:
 

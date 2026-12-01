@@ -92,25 +92,34 @@ async function read(source, what) {
 }
 
 async function fromBoard(pr, decl) {
-  const pull = parse(await get(`${BOARD}/pulls/${pr}`));
+  const path = `proofs/${decl}.lean`;
+  let pull;
+  try {
+    pull = parse(await get(`${BOARD}/pulls/${pr}`));
+  } catch (error) {
+    if (!(error instanceof Exit)) throw error;
+    // The file is held to the verdict's proofSha256 either way; only the merge check is lost.
+    console.error(`${error.message}; reading pull request ${pr}'s head over git instead`);
+    return fromGit(`refs/pull/${pr}/head`, path, error.message);
+  }
   if (!pull?.merged || !pull.merge_commit_sha) throw new Exit(UNDECIDED, `Left to Solve pull request ${pr} is not merged`);
   try {
     return await get(`${BOARD}/contents/proofs/${encodeURIComponent(decl)}.lean?ref=${pull.merge_commit_sha}`, true);
   } catch (error) {
     if (!(error instanceof Exit)) throw error;
-    return fromGit(pull.merge_commit_sha, `proofs/${decl}.lean`, error.message);
+    return fromGit(pull.merge_commit_sha, path, error.message);
   }
 }
 
-async function fromGit(commit, path, why) {
+async function fromGit(ref, path, why) {
   const dir = await mkdtemp(join(tmpdir(), "lean-check-board-"));
   const git = (...args) => spawnSync("git", ["-C", dir, ...args], { maxBuffer: MAX_INPUT + 1, timeout: 300_000 });
   try {
-    if (git("init", "-q").status !== 0 || git("fetch", "-q", "--depth", "1", "--filter=blob:none", BOARD_GIT, commit).status !== 0) {
-      throw new Exit(UNDECIDED, `${why}, and git could not fetch ${commit} either`);
+    if (git("init", "-q").status !== 0 || git("fetch", "-q", "--depth", "1", "--filter=blob:none", BOARD_GIT, ref).status !== 0) {
+      throw new Exit(UNDECIDED, `${why}, and git could not fetch ${ref} either`);
     }
-    const shown = git("show", `${commit}:${path}`);
-    if (shown.status !== 0) throw new Exit(UNDECIDED, `${why}, and ${commit} holds no ${path}`);
+    const shown = git("show", `FETCH_HEAD:${path}`);
+    if (shown.status !== 0) throw new Exit(UNDECIDED, `${why}, and ${ref} holds no ${path}`);
     if (shown.stdout.length > MAX_INPUT) throw new Exit(UNDECIDED, `${path} is larger than ${MAX_INPUT} bytes`);
     return shown.stdout;
   } finally {
