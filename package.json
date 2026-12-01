@@ -6,7 +6,7 @@
   "license": "MIT",
   "engines": { "node": ">=22" },
   "scripts": {
-    "test": "node --test test/*.test.mjs"
+    "test": "node --test test/*.test.mjs && python3 -I test/explain_test.py"
   },
   "dependencies": {
     "viem": "2.56.0"

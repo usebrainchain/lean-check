@@ -1,0 +1,95 @@
+name: explain
+run-name: ${{ github.event.head_commit.message || github.event.pull_request.title || 'explanation cases' }}
+
+# Checks the three explanations in examples/zelinsky against the proof they explain, Left to Solve PR 483, on a
+# GitHub runner. Like the recheck workflow it lays out formal-conjectures as the image does and runs
+# image/explain.py directly.
+on:
+  push:
+    branches: [main]
+    paths:
+      - image/explain.py
+      - image/check.py
+      - examples/**
+      - test/explain-cases/**
+      - test/explain-cases.py
+      - .github/workflows/explain.yml
+  pull_request:
+    paths:
+      - image/explain.py
+      - image/check.py
+      - examples/**
+      - test/explain-cases/**
+      - test/explain-cases.py
+      - .github/workflows/explain.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  zelinsky:
+    name: three explanations of Left to Solve PR 483
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      FC: /home/lean/fc
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Get formal-conjectures as the image does
+        id: pins
+        run: |
+          commit=$(sed -n 's/^ARG FC_COMMIT=//p' image/Dockerfile)
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+          sudo install -d -o "$(id -u)" -g "$(id -g)" /home/lean
+          git init -q "$FC"
+          git -C "$FC" fetch -q --depth 1 https://github.com/google-deepmind/formal-conjectures "$commit"
+          git -C "$FC" checkout -q FETCH_HEAD
+          test "$(git -C "$FC" rev-parse HEAD)" = "$commit"
+
+      - name: Restore toolchain and packages
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.elan
+            /home/lean/fc/.lake/packages
+          key: lean-deps-v1-${{ steps.pins.outputs.commit }}
+
+      - name: Install elan as the image pins it
+        run: |
+          if [ ! -x "$HOME/.elan/bin/elan" ]; then
+            version=$(sed -n 's/^ARG ELAN_VERSION=//p' image/Dockerfile)
+            sum=$(sed -n 's/^ARG ELAN_SHA256=//p' image/Dockerfile)
+            curl -sSfL -o /tmp/elan.tar.gz "https://github.com/leanprover/elan/releases/download/v${version}/elan-x86_64-unknown-linux-gnu.tar.gz"
+            echo "${sum}  /tmp/elan.tar.gz" | sha256sum -c -
+            tar -xzf /tmp/elan.tar.gz -C /tmp
+            /tmp/elan-init -y --no-modify-path --default-toolchain none
+          fi
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+          cd "$FC" && "$HOME/.elan/bin/lean" --version
+
+      - name: Get the Mathlib build
+        working-directory: /home/lean/fc
+        run: lake exe cache get
+
+      - name: Restore the upstream build
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: /home/lean/fc/.lake/build
+          key: lean-fc-v1-${{ steps.pins.outputs.commit }}-explain
+          restore-keys: lean-fc-v1-${{ steps.pins.outputs.commit }}-
+
+      - name: Get the proof
+        run: |
+          url=$(grep -o 'https://api.github.com/repositories/[^"]*' image/Dockerfile)
+          ref=${url##*ref=} path=${url#*/contents/}
+          git init -q /tmp/board
+          git -C /tmp/board fetch -q --depth 1 --filter=blob:none https://github.com/lefttosolve2/open-math-agents "$ref"
+          git -C /tmp/board show "$ref:${path%%\?*}" > /tmp/proof.lean
+          echo "$(jq -r .sha256 image/reference.json)  /tmp/proof.lean" | sha256sum -c -
+
+      - name: Check the three explanations
+        run: python3 -I test/explain-cases.py /tmp/proof.lean

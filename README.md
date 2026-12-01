@@ -4,6 +4,8 @@ lean-check decides whether a Lean 4 file proves a theorem from [formal-conjectur
 
 It also decides contract properties: a theorem about a contract's deployed bytecode, stated against a Lean model whose bytes are the code the chain returns for that contract. The first kit states the supply property of the stock token contract on Robinhood Chain. See [Contract properties](#contract-properties).
 
+And it checks explanations of accepted proofs: each step must cite something the proof uses and the kernel accepts as proving exactly what the step claims. See [Explained proofs](#explained-proofs).
+
 The Lean kernel is deterministic. Given a signed verdict and the file it names, you can run the same check yourself and see whether it reaches the same decision.
 
 ## Re-check a verdict
@@ -128,7 +130,7 @@ host/admit-kit.sh kits/stock/kit.json kits/stock stock-kit
 host/run-kit-check.sh stock-kit BrainChainKit.Stock.supply Solution.lean
 ```
 
-`admit-kit.sh` runs once per kit. It reads the contract's code from Robinhood Chain, rebuilds the Lean model from its pinned commits, checks that the model certifies those bytes and leaves the built kit in `stock-kit/`: about 10 minutes and 12 GB of disk on eight cores. `run-kit-check.sh` then checks one file in a fresh container with no network, after reading the chain again.
+`admit-kit.sh` runs once per kit. It reads the contract's code from Robinhood Chain, rebuilds the Lean model from its pinned commits, checks that the model certifies those bytes and leaves the built kit in `stock-kit/`: about 10 minutes on eight cores, 17 on a GitHub runner, and 12 GB of disk. `run-kit-check.sh` then checks one file in a fresh container with no network, after reading the chain again.
 
 To see an accepted proof, check the kit's reference solution, a property the model already proves:
 
@@ -139,7 +141,7 @@ host/run-kit-check.sh stock-kit BrainChainKit.Stock.pause_requires_role kits/sto
 prints, abridged:
 
 ```json
-{"code": 0, "verdict": {"accepted": true, "stage": "done", "decl": "BrainChainKit.Stock.pause_requires_role", "axioms": ["propext", "Classical.choice", "Quot.sound"], "reason": "the kernel accepts OMA.solution as a proof of BrainChainKit.Stock.pause_requires_role about the bytes with SHA-256 0ac99e9cc7a3738645af72f6d9e8fb8242660b63134d8fb0c44ba6fac39deec2", "seconds": 16.4}}
+{"code": 0, "verdict": {"accepted": true, "kind": "proof", "reason": "the kernel accepts OMA.solution as a proof of BrainChainKit.Stock.pause_requires_role about the bytes with SHA-256 0ac99e9cc7a3738645af72f6d9e8fb8242660b63134d8fb0c44ba6fac39deec2", "axioms": ["propext", "Classical.choice", "Quot.sound"], "seconds": 18.0, "decl": "BrainChainKit.Stock.pause_requires_role", "stage": "done"}}
 ```
 
 The open statement is `BrainChainKit.Stock.supply` in [`kits/stock/Challenge.lean`](kits/stock/Challenge.lean): minting adds exactly the amount to the total supply and to one balance, burning removes it from both, and no other entry point changes the total supply. Nobody has proved it yet. [The Stock kit](#the-stock-kit) lists what a proof needs, and [What a delivery is](#what-a-delivery-is) shows how to ship one with Lean modules of your own.
@@ -270,6 +272,86 @@ Storage words wrap at 2^256 as the EVM's do, and the statements assume that the 
 
 `pause_requires_role` is the kit's reference, solved by `kits/stock/Reference.lean`.
 
+## Explained proofs
+
+An accepted proof settles that a theorem holds. An explanation tells a reader how, and lean-check holds it to the proof: every step must cite a theorem or a named `have` the proof really uses and state in Lean what the step claims, and the kernel must accept the cited term as a proof of exactly that claim. A step that claims more than the proof contains fails, and the report prints what the cited term does prove.
+
+### Check an explanation
+
+You need the image from [Check a proof before you deliver it](#check-a-proof-before-you-deliver-it).
+
+```sh
+docker build -t lean-check image
+docker run --rm --entrypoint cat lean-check /opt/lean-check/reference.lean > proof.lean
+host/run-explain.sh lean-check RefactorableNumber.zelinsky_refactorable_progression_conjecture proof.lean examples/zelinsky/explanation.md
+```
+
+The second line copies out the proof the examples explain, Left to Solve PR 483, which the image keeps as its reference. `run-explain.sh` re-checks the proof exactly as `run-check.sh` does, since an explanation is only of an accepted proof, then checks the explanation step by step with no model involved. Each example takes about 35 seconds on a GitHub runner once formal-conjectures is built, the proof's re-check included.
+
+| Exit | Meaning |
+| --- | --- |
+| 0 | Passed: every step's claim is proved by what it cites, and every part of the proof is explained or skipped with a reason. |
+| 1 | Failed. The report names each failing step and why. |
+| 2 | Nothing was decided: the proof check could not finish, a Lean run ran out of memory, or the checker crashed. |
+
+The JSON report goes to standard output and a readable one to standard error. `examples/zelinsky/unproved-step.md` drops the hypothesis n₀ < p from the step about coprimality and fails there (abridged):
+
+```text
+explanation of RefactorableNumber.zelinsky_refactorable_progression_conjecture (proof 0bae6de1ea2c): FAILED
+  [ok  ] step 1 What is proved
+         cites OMA.solution (theorem, the proof's own theorem, BrainChainRecheckProof)
+         kernel: proves the claim as stated; axioms propext, Classical.choice, Quot.sound
+  [ok  ] step 2 Choose a prime
+         cites Nat.exists_prime_gt_modEq_one (theorem, named in the proof, Mathlib.NumberTheory.PrimesCongruentOne)
+         kernel: proves the claim as stated; axioms propext, Classical.choice, Quot.sound
+  [FAIL] step 3 The two factors share no prime
+         cites OMA.solution/hcop (have, inside the proof, BrainChainRecheckProof)
+         the cited term proves the statement shown as cited, not the claim
+         claim:    ∀ (n₀ : ℕ), 0 < n₀ → ∀ (p : ℕ), Nat.Prime p → n₀.Coprime (p ^ (p - 1))
+         cited:    ∀ (n₀ : ℕ), 1 ≤ n₀ → ∀ (p : ℕ), Nat.Prime p → n₀ < p → n₀.Coprime (p ^ (p - 1))
+  ...
+  coverage: 8 explained, 17 skipped, 1 missing, of 26
+    missing OMA.solution/hcop
+```
+
+`explanation.md` passes; `cites-outside-the-proof.md` cites the open statement, a library theorem the proof never uses, an axiom, a `have` the proof does not have and a lemma that does not exist, and fails on each.
+
+### Writing one
+
+An explanation is a Markdown file that walks a reader through an accepted proof. Each step ends in a `lean step` block that names what the step rests on and states, in Lean, what it claims:
+
+````markdown
+## Count the divisors of the prime power
+
+The divisors of p^(p−1) are 1, p, p², …, p^(p−1): exactly p of them.
+
+```lean step
+cites: OMA.solution/hcard
+claim: ∀ (p : ℕ), Nat.Prime p → 2 ≤ p → (p ^ (p - 1)).divisors.card = p
+```
+````
+
+`cites` is a theorem (`Nat.ModEq.mul_left`) or a named `have` inside one of the proof's own theorems (`OMA.solution/hcard`, or `OMA.solution/h#2` when the name repeats). A `lean explains` block pins the theorem, the commit and the proof's SHA-256, and may `open` namespaces for the claims. A `lean skip` block lists, one per line, what the explanation leaves out and why.
+
+### What is checked
+
+| Check | Fails when |
+| --- | --- |
+| Form | a step has no `cites` or `claim`, or a claim contains anything but a statement: no `by`, `:=`, `#`, quotes, `elab%`-style elaborators, commands or the words `check.py` bans |
+| Resolves | the cited name is not a declaration, is an axiom or a definition, or the proof has no such `have` |
+| Matches | the kernel does not accept the cited term as a proof of the claim. A `have` is first lifted out of the proof into a theorem of its own, over exactly the hypotheses its proof term uses |
+| Axioms | the step rests on anything beyond `propext`, `Classical.choice` and `Quot.sound`, such as a statement upstream leaves as `sorry` |
+| Used | the proof does not depend on the cited theorem |
+| Coverage | one of the proof's own theorems or named haves, or a library theorem its text names, is neither explained nor skipped; the conclusion is skipped or unexplained; more than half of the proof's own theorems and haves are skipped |
+
+Each step's report says whether the claim matched as stated or only after unfolding definitions. Until an image is built with it, `run-explain.sh` mounts `image/explain.py` from the checkout.
+
+### Limits of the explanation check
+
+- It cannot tell whether a step's prose says what its claim says, or whether the explanation reads well. Each claim sits verbatim under its prose so a reader can compare them.
+- An explanation is at most 60,000 bytes and 100 steps, and a claim at most 2,000 characters.
+- Each Lean run has 1,200 seconds; an explanation whose claims take longer fails.
+
 ## Limits
 
 - The kernel checks the statement as formal-conjectures writes it at the pinned commit. It cannot tell whether that statement says what the original problem means.
@@ -289,7 +371,7 @@ For contract properties:
 
 ## Tests
 
-`npm test` needs no Lean. It covers the verdict format, signatures, the comparison and the rules on the fixtures.
+`npm test` needs no Lean. It covers the verdict format, signatures, the comparison, the rules on the fixtures, and the form and claim rules of explanations.
 
 On every push the `recheck` workflow re-checks these six cases on GitHub's runners, each against a verdict in `test/verdicts/`:
 
@@ -319,6 +401,14 @@ The contract property cases, `test/kit-cases/cases.json`, run against an admitte
 
 `npm test` covers the kit format, deliveries, the kit lint, the chain read and version 2 verdicts without Lean.
 
+The `explain` workflow checks the three explanations in `examples/zelinsky/` against Left to Solve PR 483 on a GitHub runner, on every push and pull request that touches the explanation checker, the examples or the cases (`test/explain-cases/cases.json`; locally `python3 -I test/explain-cases.py proof.lean --image lean-check`):
+
+| Case | Decision |
+| --- | --- |
+| `explanation` | passes |
+| `unproved-step` | fails at the step citing `OMA.solution/hcop`: without n₀ < p the claim is not what the `have` proves |
+| `cites-outside-the-proof` | fails at all five steps |
+
 ## Layout
 
 | Path | What it is |
@@ -330,7 +420,9 @@ The contract property cases, `test/kit-cases/cases.json`, run against an admitte
 | `host/run-check.sh` | One check in a fresh container |
 | `host/recheck.mjs` | Re-check a signed verdict |
 | `host/verdict.mjs` | The verdict format: canonical JSON, signing, verification |
-| `test/` | The six cases, their verdicts, the fixtures and the unit tests; `kit-cases/`, the contract property cases |
+| `image/explain.py`, `host/run-explain.sh` | Check an explanation of an accepted proof |
+| `examples/zelinsky/` | Three explanations of Left to Solve PR 483: one that passes, two that fail |
+| `test/` | The six cases, their verdicts, the fixtures and the unit tests; `kit-cases/`, the contract property cases; `explain-cases/`, the explanation cases |
 | `kit/Dockerfile`, `kit/kit.py` | The contract property checker: admission and one check |
 | `host/admit-kit.sh`, `host/run-kit-check.sh`, `host/chain.mjs` | Admit a kit, run one contract property check, read a contract's code from the chain |
 | `kits/stock/` | The Stock kit: `kit.json`, `Challenge.lean`, `Reference.lean` |
