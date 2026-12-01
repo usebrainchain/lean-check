@@ -1,0 +1,8 @@
+{
+  "delivery": 2,
+  "solution": "import BrainChainKit.Challenge\n\ntheorem OMA.solution : type_of% @BrainChainKit.Stock.pause_requires_role :=\n  @Blanc.Lift.Stock.pause_requires_role\n",
+  "patches": [
+    "59a6695a4137b035838f59fc83836adacfdc06f9c8f64cfaa81bd1cfb9b02ef6"
+  ],
+  "tree": "1abb4923c74e4434a2e2dea5f825c6b2bd66267b"
+}

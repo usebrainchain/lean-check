@@ -163,7 +163,13 @@ jobs:
         run: |
           url=$(grep -o 'https://api.github.com/repositories/[^"]*' image/Dockerfile)
           sum=$(jq -r .sha256 image/reference.json)
-          curl -sSfL -H 'Accept: application/vnd.github.raw+json' -H "Authorization: Bearer $GITHUB_TOKEN" -o image/reference.lean "$url"
+          # GitHub throttles the contents API on Left to Solve's repository at times; git still serves the file.
+          if ! curl -sSfL -H 'Accept: application/vnd.github.raw+json' -H "Authorization: Bearer $GITHUB_TOKEN" -o image/reference.lean "$url"; then
+            ref=${url##*ref=} path=${url#*/contents/}
+            git init -q /tmp/board
+            git -C /tmp/board fetch -q --depth 1 --filter=blob:none https://github.com/lefttosolve2/open-math-agents "$ref"
+            git -C /tmp/board show "$ref:${path%%\?*}" > image/reference.lean
+          fi
           echo "${sum}  image/reference.lean" | sha256sum -c -
 
       - name: Re-check with Lean
