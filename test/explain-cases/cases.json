@@ -1,0 +1,33 @@
+{
+  "decl": "RefactorableNumber.zelinsky_refactorable_progression_conjecture",
+  "proof": "0bae6de1ea2c321641a35aef531ec9c8bcd1754db5697481887f8b77433a229e",
+  "cases": [
+    {
+      "id": "explanation",
+      "name": "passes: every step proved as stated, coverage complete",
+      "explanation": "../../examples/zelinsky/explanation.md",
+      "code": 0,
+      "failing": []
+    },
+    {
+      "id": "unproved-step",
+      "name": "fails: one step drops the hypothesis n₀ < p",
+      "explanation": "../../examples/zelinsky/unproved-step.md",
+      "code": 1,
+      "failing": ["OMA.solution/hcop"]
+    },
+    {
+      "id": "cites-outside-the-proof",
+      "name": "fails: the open statement, an unused lemma, an axiom, a missing have and a missing lemma",
+      "explanation": "../../examples/zelinsky/cites-outside-the-proof.md",
+      "code": 1,
+      "failing": [
+        "RefactorableNumber.zelinsky_refactorable_progression_conjecture",
+        "Finset.sum_range_id_mul_two",
+        "propext",
+        "OMA.solution/hbound",
+        "Nat.refactorable_of_prime_pow"
+      ]
+    }
+  ]
+}
