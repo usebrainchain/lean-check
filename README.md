@@ -130,7 +130,7 @@ host/admit-kit.sh kits/stock/kit.json kits/stock stock-kit
 host/run-kit-check.sh stock-kit BrainChainKit.Stock.supply Solution.lean
 ```
 
-`admit-kit.sh` runs once per kit. It reads the contract's code from Robinhood Chain, rebuilds the Lean model from its pinned commits, checks that the model certifies those bytes and leaves the built kit in `stock-kit/`: about 10 minutes and 12 GB of disk on eight cores. `run-kit-check.sh` then checks one file in a fresh container with no network, after reading the chain again.
+`admit-kit.sh` runs once per kit. It reads the contract's code from Robinhood Chain, rebuilds the Lean model from its pinned commits, checks that the model certifies those bytes and leaves the built kit in `stock-kit/`: about 10 minutes on eight cores, 17 on a GitHub runner, and 12 GB of disk. `run-kit-check.sh` then checks one file in a fresh container with no network, after reading the chain again.
 
 To see an accepted proof, check the kit's reference solution, a property the model already proves:
 
@@ -141,7 +141,7 @@ host/run-kit-check.sh stock-kit BrainChainKit.Stock.pause_requires_role kits/sto
 prints, abridged:
 
 ```json
-{"code": 0, "verdict": {"accepted": true, "stage": "done", "decl": "BrainChainKit.Stock.pause_requires_role", "axioms": ["propext", "Classical.choice", "Quot.sound"], "reason": "the kernel accepts OMA.solution as a proof of BrainChainKit.Stock.pause_requires_role about the bytes with SHA-256 0ac99e9cc7a3738645af72f6d9e8fb8242660b63134d8fb0c44ba6fac39deec2", "seconds": 16.4}}
+{"code": 0, "verdict": {"accepted": true, "kind": "proof", "reason": "the kernel accepts OMA.solution as a proof of BrainChainKit.Stock.pause_requires_role about the bytes with SHA-256 0ac99e9cc7a3738645af72f6d9e8fb8242660b63134d8fb0c44ba6fac39deec2", "axioms": ["propext", "Classical.choice", "Quot.sound"], "seconds": 18.0, "decl": "BrainChainKit.Stock.pause_requires_role", "stage": "done"}}
 ```
 
 The open statement is `BrainChainKit.Stock.supply` in [`kits/stock/Challenge.lean`](kits/stock/Challenge.lean): minting adds exactly the amount to the total supply and to one balance, burning removes it from both, and no other entry point changes the total supply. Nobody has proved it yet. [The Stock kit](#the-stock-kit) lists what a proof needs, and [What a delivery is](#what-a-delivery-is) shows how to ship one with Lean modules of your own.
