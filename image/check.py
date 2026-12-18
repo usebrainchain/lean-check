@@ -25,8 +25,10 @@ import unicodedata
 from pathlib import Path
 
 ALLOWED_AXIOMS = ("propext", "Classical.choice", "Quot.sound")
-DECLARATIONS = {"theorem", "lemma", "def", "abbrev", "structure", "inductive", "instance"}
-COMMANDS = DECLARATIONS | {"open", "namespace", "section", "end", "variable", "universe", "set_option"}
+# alias names an existing constant under another name: one more declaration the kernel replays and the axiom walk reads.
+DECLARATIONS = {"theorem", "lemma", "def", "abbrev", "structure", "inductive", "instance", "alias"}
+# include and omit only choose which section variables a declaration takes; the target check sees its type.
+COMMANDS = DECLARATIONS | {"open", "namespace", "section", "end", "variable", "universe", "set_option", "include", "omit"}
 MODIFIERS = {"private", "protected", "noncomputable"}
 # Words that may open a line at top level without being a command of their own.
 CONTINUATIONS = MODIFIERS | {"where", "deriving", "termination_by", "decreasing_by"}
@@ -36,14 +38,33 @@ BANNED = frozenset({
     "implemented_by", "extern", "macro", "macro_rules", "syntax", "syntax_rules",
     "declare_syntax_cat", "elab", "elab_rules", "notation", "infix", "infixl", "infixr",
     "prefix", "postfix", "initialize", "builtin_initialize", "run_cmd", "run_tac", "run_elab",
-    "run_meta", "by_elab", "attribute", "opaque", "import", "prelude", "module", "meta",
+    "run_meta", "by_elab", "attribute", "opaque", "import", "prelude", "meta",
     "export", "mutual", "example", "class", "public",
-    "nonrec", "omit", "include", "include_str", "include_bytes", "simproc", "dsimproc",
+    "nonrec", "include_str", "include_bytes", "simproc", "dsimproc",
     "simproc_decl", "dsimproc_decl", "builtin_simproc", "register_simp_attr",
     "register_option", "add_decl_doc", "compile_inductive", "init_quot", "unseal", "seal",
-    "irreducible_def", "alias", "ofReduceBool", "ofReduceNat", "trustCompiler", "_root_",
+    "irreducible_def", "ofReduceBool", "ofReduceNat", "trustCompiler",
     "BrainChainRecheck", "BrainChainRecheckProof", "BrainChainRecheckTarget",
 })
+# Where a `#` starts a command: the text there starts with one of these. They are every "#<letter>" string literal in
+# the library sources of Lean v4.33.1 and of formal-conjectures 9097e2f9 with the packages its lake-manifest pins
+# (hash_commands.py, which the image build runs again on its own sources), and the prefixes Left to Solve's lint refuses.
+# Lean reads the longest token the text starts with, so a `#` anywhere else is not a command: `#s` and `#(s ∩ t)`, the
+# card of a Finset, pass.
+HASH_COMMANDS = (
+    "#AMS", "#AX", "#BC", "#BD", "#BI", "#BS", "#CN", "#DEF", "#IND", "#MUT", "#QUOT", "#THM", "#adaptation_note",
+    "#aesop_rules", "#aesop_stats", "#align", "#allow", "#browse", "#check", "#clear_deprecations",
+    "#click_suggestions", "#compile", "#conv", "#count_heartbeats", "#d62728", "#defeq_abuse", "#define",
+    "#discr_tree_key", "#discr_tree_simp_key", "#dump_async_env_state", "#e0e0e0", "#elif", "#endif", "#eval", "#exit",
+    "#explode", "#expr_graph", "#ff0000", "#ffd700", "#ffffbf", "#find", "#grind_lint", "#guard", "#help", "#html",
+    "#if", "#import", "#include", "#info_trees", "#instances", "#kernel", "#kerodon_tags", "#lang", "#leanchecker",
+    "#leansearch", "#lint", "#list_linters", "#lmfdb_tags", "#long_instances", "#long_names", "#loogle", "#mathlib",
+    "#min_imports", "#minimize_imports", "#moogle", "#norm_num", "#output", "#parse", "#pragma", "#print", "#pull",
+    "#push", "#reduce", "#redundant", "#reexport", "#reset_min_imports", "#rw??", "#sample", "#search", "#show",
+    "#simp", "#stacks_tags", "#statesearch", "#stop", "#string_diagram", "#synth", "#tactic", "#test", "#time",
+    "#trans", "#unfold?", "#unused", "#v[", "#version", "#whats_new", "#where", "#whnf", "#widget", "#wikidata_tags",
+    "#with_exporting",
+)
 PROOF_MODULE = "BrainChainRecheckProof"
 TARGET_MODULE = "BrainChainRecheckTarget"
 TARGET = "BrainChainRecheck.target"
@@ -74,32 +95,397 @@ def name_parts(name: str) -> tuple:
     return tuple(p[1:-1] if p.startswith("«") else p for p in re.findall(r"«[^»]*»|[^.]+", name))
 
 
-def strip_comments(text: str) -> str:
-    """Blank out comments, keeping every newline so positions stay put."""
-    out, i, n = [], 0, len(text)
-    while i < n:
-        if text.startswith("--", i):
-            end = text.find("\n", i)
-            end = n if end < 0 else end
-            out.append(" " * (end - i))
-            i = end
-        elif text.startswith("/-", i):
-            depth, j = 1, i + 2
-            while j < n and depth:
-                if text.startswith("/-", j):
-                    depth, j = depth + 1, j + 2
-                elif text.startswith("-/", j):
-                    depth, j = depth - 1, j + 2
-                else:
-                    j += 1
-            if depth:
-                raise ValueError("unterminated block comment")
-            out.append(re.sub(r"[^\n]", " ", text[i:j]))
-            i = j
+# The Lean 4 lexer between the two marker lines is Left to Solve's (lefttosolve2/open-math-agents, tools/lint.py at
+# e341998932878bbeebb703cf509e39d47ae6c6fa, Apache License 2.0), copied unchanged so it can be compared with theirs.
+# It reads comments, strings, character literals and «» names where Lean reads them. The lint used to blank comments
+# with a simpler scan and refuse every double quote, which kept strings from hiding a comment marker but still let
+# '«', /-/- or //- put real code inside what the scan took for a comment or a name.
+# ---- Lean 4 lexer (begin; kept identical in tools/lint.py and tools/prooflen.py, tests/test_leanlex.py checks) ----
+# Splits Lean source into the text Lean compiles and the comments it skips, following Lean 4.33's own lexer
+# (Lean/Parser/Basic.lean: whitespace, finishCommentBlock, tokenFnAux, identFnAux, numberFnAux, charLitFnAux,
+# strLitFnAux, rawStrLitFnAux; Init/Meta/Defs.lean: isIdFirst, isIdRest). 12 Dec: simpler scanners read
+# `'«'`, `'"'`, `r"\"`, `s!"{"/-"}"`, `/-/-/`, `/--/` or `//-` differently from Lean and took real code for a comment.
+# Where Lean's reading depends on its token table or grammar, which a text scanner cannot know, the scan reports it:
+#   "char"      a character literal ('a', '\n')
+#   "char?"     a quote after a symbol that may be a character literal or the end of a token such as ∑'
+#               (not after ( [ { ⟨ , where it is a character literal, nor after ], where it is the token ]', nor
+#               for 'c' with c a letter followed by whitespace, ) ] } ⟩ or a comma, which reads the same either way)
+#   "comment?"  -- or /- right after a symbol, which may be a comment or part of a token such as // or <-
+#               (not after brackets or a comma, which no token continues with - or /)
+#   "interp?"   a string with { that an s!/m!/f! interpolation would read differently
+#   "raw?"      r"..." right after a symbol or numeral, where Lean may read a raw string or not
+#   "open"      an unterminated comment, string, raw string or «» identifier (Lean refuses the file)
+#   "badchar"   a quote that must start a character literal but does not (Lean refuses the file)
+#   "badesc"    an invalid escape in a string, such as \q, or a string gap with two newlines (Lean refuses the file)
+# Lean refusing a file is not enough: it reports the error and parses on from where the error was found, which can be
+# inside what a scanner took for a token, and runs any #eval it then finds. So each error that can put Lean somewhere
+# else than this scan is reported, and lint refuses all of them.
+_LEAN_WS = " \t\r\n"
+# Symbols after which Lean's token table has no token going on with ' (openers) or with - or / (all of them), so these
+# need no "?": ('a', ['a', 'b'], rw [h]-- note, (-- note. The one token that does is ]' (xs[i]'h), read as such.
+_LEAN_OPEN, _LEAN_CLOSE = "([{\u27e8,", ")]}\u27e9"
+_LEAN_LETTERLIKE = ((0x3b1, 0x3c9), (0x391, 0x3a9), (0x3ca, 0x3fb), (0x1f00, 0x1ffe), (0x2100, 0x214f),
+                    (0x1d49c, 0x1d59f), (0xc0, 0xff), (0x100, 0x17f))
+_LEAN_SUBSCRIPT = ((0x2080, 0x2089), (0x2090, 0x209c), (0x1d62, 0x1d6a), (0x2c7c, 0x2c7c))
+
+
+def _lean_letterlike(c):
+    v = ord(c)
+    if v in (0x3bb, 0x3a0, 0x3a3, 0xd7, 0xf7):     # λ Π Σ × ÷ are symbols
+        return False
+    return any(a <= v <= b for a, b in _LEAN_LETTERLIKE)
+
+
+def _lean_id_first(c):
+    return ("a" <= c <= "z") or ("A" <= c <= "Z") or c == "_" or (c > "\x7f" and _lean_letterlike(c))
+
+
+def _lean_id_rest(c):
+    return (_lean_id_first(c) or "0" <= c <= "9" or c in "'!?"
+            or (c > "\x7f" and any(a <= ord(c) <= b for a, b in _LEAN_SUBSCRIPT)))
+
+
+def _lean_number_end(s, j):
+    """End of the numeral that starts at s[j] (an ASCII digit), as numberFnAux reads it (an exponent sign is taken
+    only when a digit follows, so `2e--x` keeps its comment)."""
+    n, digits = len(s), "0123456789"
+    if s[j] == "0" and j + 1 < n and s[j + 1] in "bBoOxX":
+        digits = {"b": "01", "o": "01234567", "x": "0123456789abcdefABCDEF"}[s[j + 1].lower()]
+        j += 2
+        while j < n and (s[j] == "_" or s[j] in digits):
+            j += 1
+        return j
+    j += 1
+    while j < n and (s[j] == "_" or s[j] in digits):
+        j += 1
+    if s.startswith("..", j):
+        return j
+    if s.startswith(".", j):
+        j += 1
+        while j < n and (s[j] == "_" or s[j] in digits):
+            j += 1
+    if j < n and s[j] in "eE":
+        k = j + 2 if j + 1 < n and s[j + 1] in "+-" else j + 1
+        if k < n and s[k] in digits:
+            j = k
+            while j < n and (s[j] == "_" or s[j] in digits):
+                j += 1
+    return j
+
+
+def _lean_before(s, i, p, prev):
+    """What Lean has just read when it reaches s[p], given that the scan emitted s[i:p] as plain code and that `prev`
+    ("start", "ident" or "symbol") ended at i: "space" (s[p] starts a token), "ident" (s[p] would continue an
+    identifier), "number" (a numeral ends at p) or "symbol" (a symbol ends at p: Lean's token table decides whether
+    s[p] continues it, as in ∑' or //)."""
+    if p == 0 or s[p - 1] in _LEAN_WS:
+        return "space"
+    if p == i:
+        return "space" if prev == "start" else prev
+    k = p
+    while k > i and (_lean_id_rest(s[k - 1]) or s[k - 1] == "."):
+        k -= 1
+    if k == p:
+        return "symbol"
+    last, j = ("space" if prev == "start" else prev) if k == i else "symbol", k
+    while j < p:
+        c = s[j]
+        if _lean_id_first(c):
+            j += 1
+            while j < len(s) and (_lean_id_rest(s[j]) or (s[j] == "." and j + 1 < len(s) and _lean_id_first(s[j + 1]))):
+                j += 1
+            if j > p:
+                return "ident"
+            last = "ident"
+        elif "0" <= c <= "9":
+            j, last = _lean_number_end(s, j), "number"
         else:
-            out.append(text[i])
-            i += 1
-    return "".join(out)
+            j, last = j + 1, "symbol"
+    return last
+
+
+_LEAN_HEX = "0123456789abcdefABCDEF"
+
+
+def _lean_char_lit_end(s, p):
+    """End of the character literal 'c' or '\\e' starting at s[p] == "'", or -1 if there is none (charLitFnAux)."""
+    n, j = len(s), p + 1
+    if j >= n:
+        return -1
+    if s[j] == "\\":
+        j += 1
+        if j < n and s[j] in "\\\"'rnt":
+            j += 1
+        elif s.startswith("x", j) and len(s[j + 1:j + 3]) == 2 and all(c in _LEAN_HEX for c in s[j + 1:j + 3]):
+            j += 3
+        elif s.startswith("u", j) and len(s[j + 1:j + 5]) == 4 and all(c in _LEAN_HEX for c in s[j + 1:j + 5]):
+            j += 5
+        else:
+            return -1
+    else:
+        j += 1
+    return j + 1 if s.startswith("'", j) else -1
+
+
+def _lean_char_error_at(s, p):
+    """Where charLitFnAux stops with an error on a quote at s[p] that starts no character literal: after the quote,
+    one character or escape, and the character that should have been the closing quote (Lean parses on from there)."""
+    n, j = len(s), p + 1
+    if j >= n:
+        return n
+    j += 1
+    if s[j - 1] == "\\":
+        if j >= n:
+            return n
+        if s[j] in "\\\"'rnt":
+            j += 1
+        elif s[j] in "xu":
+            for j in range(j + 1, j + (3 if s[j] == "x" else 5)):
+                if j >= n or s[j] not in _LEAN_HEX:
+                    return min(j, n)
+            j += 1
+        else:
+            return j
+    return min(j + 1, n)
+
+
+def _lean_starts_special(s, a, b):
+    """True if the scan would start a comment, literal or «» identifier at some position in a..b-1. (A
+    backslash outside a literal starts nothing, for the scan as for Lean: in ⁻¹' V' \\ it is the token \\.)"""
+    for q in range(a, min(b, len(s))):
+        c = s[q]
+        if c in "'\"\u00ab\u00bb`" or s.startswith(("--", "/-"), q):
+            return True
+        if c == "r":
+            k = q + 1
+            while s.startswith("#", k):
+                k += 1
+            if s.startswith('"', k):
+                return True
+    return False
+
+
+def _lean_same_after(s, p, e, budget=None):
+    """For a quote at s[p] after a symbol that starts no character literal: Lean goes on at p + 1 if the quote ends a
+    token (∑') and at e if it read it as a failed character literal. True if both readings meet again: nothing
+    special is skipped, and from e on Lean reads the same tokens or pieces of the scan's identifier (⁻¹' s2, '' K').
+    Where the scan is between tokens at e, it reads s[e] afresh as Lean does, and is at least as wary as Lean there."""
+    budget = budget or [64]       # bounds the work on runs such as x'
+    n = len(s)
+    while True:
+        budget[0] -= 1
+        if budget[0] < 0 or _lean_starts_special(s, p + 1, e):
+            return False
+        if e >= n:
+            return True
+        c = s[e]
+        if not (_lean_id_rest(s[e - 1]) and _lean_id_rest(c)):
+            return True           # between tokens
+        # the scan reads on in the identifier it is in; Lean starts a token at e
+        if c == "'":
+            if s.startswith("''", e):   # the token '' (Mathlib), or without it a failure that skips one quote
+                return (_lean_same_after(s, e + 1, e + 2, budget) and _lean_char_lit_end(s, e + 1) < 0
+                        and _lean_same_after(s, e + 1, _lean_char_error_at(s, e + 1), budget))
+            if _lean_char_lit_end(s, e) > 0:
+                return False
+            p, e = e, _lean_char_error_at(s, e)
+        elif c == "r" and s[e + 1:e + 2] in ("#", '"'):
+            return False          # a raw string for Lean, the scan's identifier then a plain string
+        elif _lean_id_first(c):
+            return True           # Lean reads the rest of the identifier
+        elif "0" <= c <= "9":     # Lean reads a numeral, then the rest of the identifier
+            e = _lean_number_end(s, e)
+            p = e - 1
+        else:                     # x₂, x!: Lean reads ₂ or ! as a token of its own or fails and skips it
+            p, e = e, e + 1
+
+
+def _lean_bad_escape(s, j):
+    """For a backslash at s[j] inside a plain string: None if Lean accepts the escape (quotedStringFn), else the kind
+    of issue ("badesc", or "interp?" for \\{ which only an s!/m!/f! string takes). Returns (kind, end)."""
+    n = len(s)
+    c = s[j + 1] if j + 1 < n else ""
+    if c and c in "\\\"'rnt":
+        return None, j + 2
+    if c in ("x", "u") and c:
+        k = j + (4 if c == "x" else 6)
+        return (None if len(s[j + 2:k]) == k - j - 2 and all(d in _LEAN_HEX for d in s[j + 2:k]) else "badesc"), k
+    if c == "\n":                # a string gap: whitespace holding exactly this one newline
+        k = j + 2
+        while k < n and s[k] in _LEAN_WS:
+            if s[k] == "\n":
+                return "badesc", k
+            k += 1
+        return None, k
+    return ("interp?" if c == "{" else "badesc"), j + 2
+
+
+def _lean_interp_differs(body):
+    """True if a string body (read as a plain string) could read differently as an s!/m!/f! interpolated string: a {
+    left open, or code in braces holding a quote, «, \\ or a comment marker."""
+    depth, i, n = 0, 0, len(body)
+    while i < n:
+        c = body[i]
+        if c == "\\":
+            if depth:
+                return True
+            i += 2
+            continue
+        if c == "{":
+            depth += 1
+        elif c == "}" and depth:
+            depth -= 1
+        elif depth and (c in "'«" or body.startswith("--", i) or body.startswith("/-", i)):
+            return True
+        i += 1
+    return depth > 0
+
+
+def lean_scan(s):
+    """Returns (spans, issues): the code Lean compiles is "".join(s[a:b] for a, b in spans) (comments left out,
+    everything else verbatim); issues lists (kind, position in s, number of spans before it), kinds as above."""
+    import re
+    interest, closing = re.compile("--|/-|[\"'«]|r#*\""), re.compile("/-|-/")
+    spans, issues, n, i, prev = [], [], len(s), 0, "start"
+    while i < n:
+        m = interest.search(s, i)
+        if not m:
+            spans.append((i, n))
+            break
+        p, t = m.start(), m.group()
+        if p > i:
+            spans.append((i, p))
+        if t in ("--", "/-"):
+            if _lean_before(s, i, p, prev) == "symbol" and s[p - 1] not in _LEAN_OPEN + _LEAN_CLOSE:
+                issues.append(("comment?", p, len(spans)))
+            if t == "--":
+                j = s.find("\n", p)
+                i, prev = (n if j < 0 else j), "start"
+                continue
+            # /- skips one more character before its body (whitespace in Basic.lean), and /-- and /-! are tokens: in
+            # every case the body starts three characters in. Inside it, /- nests and -/ closes.
+            j, depth = p + 3, 1
+            while depth:
+                k = closing.search(s, j) if j <= n else None
+                if not k:
+                    issues.append(("open", p, len(spans)))
+                    j = n
+                    break
+                depth += 1 if k.group() == "/-" else -1
+                j = k.end()
+            i, prev = j, "start"
+        elif t == "«":
+            j = s.find("»", p + 1)
+            if j < 0:
+                issues.append(("open", p, len(spans)))
+                spans.append((p, n))
+                break
+            spans.append((p, j + 1))
+            i, prev = j + 1, "start"
+        elif t == "'" or t[0] == "r" and _lean_before(s, i, p, prev) == "ident":
+            before = _lean_before(s, i, p, prev)
+            if before == "ident":         # h', x'', f'' ...: the identifier goes on
+                j = p + 1
+                while j < n and _lean_id_rest(s[j]):
+                    j += 1
+                spans.append((p, j))
+                i, prev = j, "ident"
+                continue
+            if s.startswith("''", p):     # '' is no character literal: it is a token (f '' s) where Mathlib is
+                # imported, and without it Lean fails, skips the first quote and reads a character literal from the next
+                if _lean_char_lit_end(s, p + 1) > 0 or not _lean_same_after(s, p + 1, _lean_char_error_at(s, p + 1)):
+                    issues.append(("char?", p, len(spans)))
+                spans.append((p, p + 2))
+                i, prev = p + 2, "symbol"
+                continue
+            if before == "symbol" and s[p - 1] == "]":   # the ]' token of xs[i]'h
+                spans.append((p, p + 1))
+                i, prev = p + 1, "symbol"
+                continue
+            if before == "symbol" and s[p - 1] in _LEAN_OPEN:
+                before = "space"
+            j = _lean_char_lit_end(s, p)
+            if j < 0:                     # Lean either fails here or has read the ' as part of a token (∑')
+                if before == "space":
+                    issues.append(("badchar", p, len(spans)))
+                elif not _lean_same_after(s, p, _lean_char_error_at(s, p)):
+                    issues.append(("char?", p, len(spans)))
+                spans.append((p, p + 1))
+                i, prev = p + 1, "symbol"
+                continue
+            # After a symbol, 'c' with c a letter and then whitespace, a closing bracket or a comma reads the same either
+            # way: a character literal, or the quote ends a token (∑') and c' is an identifier; both end there (tag='D' then).
+            plain = (before == "symbol" and j == p + 3 and _lean_id_first(s[p + 1]) and j < n
+                     and s[j] in _LEAN_WS + _LEAN_CLOSE + ",")
+            issues.append(("char" if before == "space" or plain else "char?", p, len(spans)))
+            spans.append((p, j))
+            i, prev = j, "start"
+        else:  # a string: " or r#*"
+            if t[0] == "r":
+                if _lean_before(s, i, p, prev) != "space":
+                    issues.append(("raw?", p, len(spans)))
+                close = '"' + "#" * (len(t) - 2)
+                j = s.find(close, p + len(t))
+                j = j + len(close) if j >= 0 else -1
+            else:
+                j = p + 1
+                while j < n and s[j] != '"':
+                    if s[j] == "\\":
+                        bad, j = _lean_bad_escape(s, j)
+                        if bad:
+                            issues.append((bad, p, len(spans)))
+                    else:
+                        j += 1
+                if j >= n:
+                    j = -1
+                elif "{" in s[p + 1:j] and _lean_interp_differs(s[p + 1:j]):
+                    issues.append(("interp?", p, len(spans)))
+                if j >= 0:
+                    j += 1
+            if j < 0:
+                issues.append(("open", p, len(spans)))
+                spans.append((p, n))
+                break
+            spans.append((p, j))
+            i, prev = j, "start"
+    return spans, issues
+# ---- Lean 4 lexer (end) ----
+
+
+# What the lint says of each place the scan reports, other than a plain character literal.
+LEXICAL = {
+    "char?": "a quote that Lean may read either as a character literal or as part of a token such as \u2211' or ''",
+    "comment?": "a comment right after a symbol: put a space before -- or /-",
+    "raw?": "a raw string literal",
+    "interp?": "a string that an s!, m! or f! interpolation would read differently",
+    "badchar": "a quote that starts no valid character literal",
+    "badesc": "an invalid escape sequence in a string",
+}
+
+
+def code_of(text: str) -> tuple:
+    """The text Lean compiles, with comments and the insides of character literals blanked and every newline kept, so
+    positions stay put; and the problems: each place Lean may read differently from this lint or refuses outright, and
+    any double quote outside a comment. Strings are not allowed, so a double quote may stand only in a comment."""
+    spans, issues = lean_scan(text)
+    out = [ch if ch == "\n" else " " for ch in text]
+    for a, b in spans:
+        out[a:b] = text[a:b]
+    problems = []
+    quote = next((a + text[a:b].index('"') for a, b in spans if '"' in text[a:b]), None)
+    if quote is not None:
+        problems.append(f"double-quote character outside a comment on line {text.count(chr(10), 0, quote) + 1}")
+    for kind, pos, _ in issues:
+        line = text.count("\n", 0, pos) + 1
+        if kind == "char":
+            end = _lean_char_lit_end(text, pos)
+            out[pos + 1:end - 1] = ["\n" if ch == "\n" else " " for ch in text[pos + 1:end - 1]]
+        elif kind == "open":
+            what = "block comment" if text.startswith("/-", pos) else "\u00ab\u00bb name" if text.startswith("\u00ab", pos) else "string"
+            problems.append(f"unterminated {what} on line {line}")
+        else:
+            problems.append(f"{LEXICAL.get(kind, 'text Lean may read differently from this lint')} on line {line}")
+    return "".join(out), problems
 
 
 def tokenize(code: str) -> list:
@@ -133,9 +519,14 @@ def lint(text: str, decl: str) -> dict:
     """Check the file against the board's rules. Returns {kind, module, problems}."""
     problems = []
     result = {"kind": None, "answer": None, "module": None, "problems": problems}
-    if '"' in text:
-        line = text[:text.index('"')].count("\n") + 1
-        problems.append(f"double-quote character on line {line}")
+    code, lexical = code_of(text)
+    problems.extend(lexical)
+    for hash_ in re.finditer("#", code):
+        command = next((c for c in HASH_COMMANDS if code.startswith(c, hash_.start())), None)
+        if command:
+            line = code.count("\n", 0, hash_.start()) + 1
+            column = hash_.start() - (code.rfind("\n", 0, hash_.start()) + 1) + 1
+            problems.append(f"{command} command is not allowed ({line}:{column})")
     for index, ch in enumerate(text):
         if ch in "\n\r":
             continue
@@ -144,7 +535,7 @@ def lint(text: str, decl: str) -> dict:
             problems.append(f"control, invisible or unassigned character U+{ord(ch):04X} on line {line}")
             break
     try:
-        toks = tokenize(strip_comments(text))
+        toks = tokenize(code)
     except ValueError as exc:
         problems.append(str(exc))
         return result
@@ -176,9 +567,6 @@ def lint(text: str, decl: str) -> dict:
             hit = next((p for p in name_parts(tok.value) if p in BANNED), None)
             if hit:
                 problems.append(f"{hit} is not allowed ({where})")
-        if tok.value == "#" and (nxt[:1].isalpha() or nxt[:1] == "_") and \
-                body[i + 1].line == tok.line and body[i + 1].column == tok.column + 1:
-            problems.append(f"#{nxt} command is not allowed ({where})")
         if tok.value == "decide" and nxt == ":" and body[i + 2:i + 4] and \
                 [t.value for t in body[i + 2:i + 4]] == ["=", "true"]:
             problems.append(f"decide := true is not allowed ({where})")
@@ -217,12 +605,16 @@ def lint(text: str, decl: str) -> dict:
                 problems.append(f"end without an open namespace or section ({where})")
             del scopes[len(scopes) - count:]
         elif tok.value in DECLARATIONS and tok.depth == 0 and label:
+            parts = name_parts(label)
             prefix = [part for kind, part in scopes if kind == "namespace"]
-            full = ".".join(prefix + list(name_parts(label)))
+            full = ".".join(parts[1:] if parts[:1] == ("_root_",) else prefix + list(parts))
+            # In a namespace, `@<decl>` in the statement could name a declaration of the file's own. A section opens no
+            # name, and a section variable the claim takes changes its type, which the target check holds it to.
+            nested = any(kind == "namespace" for kind, _ in scopes)
             if full in ("OMA.solution", "OMA.disproof"):
-                claims.append((i, tok, full, bool(scopes)))
+                claims.append((i, tok, full, nested))
             elif full == "OMA.answer":
-                answers.append((tok, bool(scopes)))
+                answers.append((tok, nested))
 
     if len(claims) != 1:
         problems.append("the file must declare exactly one of theorem OMA.solution or theorem OMA.disproof "
@@ -230,7 +622,7 @@ def lint(text: str, decl: str) -> dict:
         return result
     i, tok, full, scoped = claims[0]
     if tok.value != "theorem" or tok.column != 1 or scoped:
-        problems.append(f"{full} must be a top-level theorem outside any namespace or section ({tok.line}:{tok.column})")
+        problems.append(f"{full} must be a theorem at the start of a line, outside any namespace ({tok.line}:{tok.column})")
     assign = next((j for j in range(i + 2, len(body) - 1)
                    if body[j].value == ":" and body[j + 1].value == "=" and body[j].depth == 0), None)
     statement = " ".join(t.value for t in body[i + 2:assign]).replace("- >", "→") if assign else ""
@@ -243,7 +635,7 @@ def lint(text: str, decl: str) -> dict:
         return result
     if form == "answer":
         if len(answers) != 1 or answers[0][0].value not in ("def", "abbrev") or answers[0][1]:
-            problems.append("an answer claim needs exactly one top-level def OMA.answer outside any namespace or section")
+            problems.append("an answer claim needs exactly one def OMA.answer outside any namespace")
         result["answer"] = "OMA.answer"
     result["kind"] = "refutation" if form == "refutation" else "proof"
     return result
@@ -503,7 +895,7 @@ def main() -> int:
     parser.add_argument("proof", type=Path, help="the proof file")
     parser.add_argument("--decl", required=True, help="upstream declaration, e.g. Erdos500.erdos_500")
     parser.add_argument("--fc", type=Path, help="formal-conjectures checkout (not needed with --lint-only)")
-    parser.add_argument("--timeout", type=int, default=1200, help="seconds allowed for each Lean run")
+    parser.add_argument("--timeout", type=int, default=1800, help="seconds allowed for each Lean run")
     parser.add_argument("--lint-only", action="store_true", help="stop after the lint")
     parser.add_argument("--out", type=Path, help="also write the verdict here")
     args = parser.parse_args()

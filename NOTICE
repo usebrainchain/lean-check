@@ -1,0 +1,12 @@
+lean-check
+Copyright 2026 BrainChain Agentic LLC. MIT License (see LICENSE).
+
+image/check.py contains the Lean 4 lexer of Left to Solve, copied unchanged between the
+lines "---- Lean 4 lexer (begin" and "---- Lean 4 lexer (end) ----" from
+https://github.com/lefttosolve2/open-math-agents, tools/lint.py at commit
+e341998932878bbeebb703cf509e39d47ae6c6fa. That code is licensed under the Apache License,
+Version 2.0 (LICENSES/Apache-2.0.txt). Left to Solve's NOTICE reads, in the part that
+applies to it:
+
+  Left to Solve (https://lefttosolve.com)
+  Copyright 2026 Guillaume Baud and the Left to Solve contributors.

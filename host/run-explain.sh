@@ -4,7 +4,7 @@
 # runs image/explain.py from this checkout until an image is built with it. Prints the JSON report on stdout and a
 # readable one on stderr; exits 0 passed, 1 failed, 2 undecided.
 set -euo pipefail
-image=$1 decl=$2 proof=$3 explanation=$4 timeout=${5:-1200}
+image=$1 decl=$2 proof=$3 explanation=$4 timeout=${5:-1800}
 here=$(dirname "$(realpath "$0")")
 exec docker run --rm --network none --read-only --tmpfs /tmp:rw,nosuid,size=2g \
   --memory "${LEAN_CHECK_MEMORY:-14g}" --memory-swap "${LEAN_CHECK_MEMORY:-14g}" --cpus "${LEAN_CHECK_CPUS:-6}" \

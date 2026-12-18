@@ -1,5 +1,6 @@
 *
 !check.py
+!hash_commands.py
 !session.py
 !statements.py
 !reference.json

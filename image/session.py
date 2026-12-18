@@ -87,7 +87,7 @@ def main() -> int:
     parser.add_argument("proof", type=Path)
     parser.add_argument("--decl", required=True)
     parser.add_argument("--kind", required=True, choices=sorted(CLAIMS))
-    parser.add_argument("--timeout", type=int, default=1200, help="seconds allowed for each Lean run")
+    parser.add_argument("--timeout", type=int, default=1800, help="seconds allowed for each Lean run")
     parser.add_argument("--reference", type=Path, default=HERE / "reference.json",
                         help='{"decl", "file"}: a proof that passes, run after a timeout')
     args = parser.parse_args()
