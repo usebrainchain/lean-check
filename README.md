@@ -64,7 +64,7 @@ The container has no network, a read-only root, 2 GB of `/tmp`, no capabilities 
 
 ## What the check accepts
 
-The file is at most 100,000 bytes of UTF-8. It starts with the import of the theorem's formal-conjectures module and states exactly one claim, as a top-level theorem:
+The file is at most 524,288 bytes of UTF-8, the size Left to Solve allows (100,000 bytes for a task posted before release 19). It starts with the import of the theorem's formal-conjectures module and states exactly one claim, as a top-level theorem:
 
 ```lean
 import FormalConjectures.Wikipedia.RefactorableNumber
@@ -79,13 +79,15 @@ The check runs in stages, and a verdict names the stage it stopped at.
 
 | Stage | What is checked |
 | --- | --- |
-| `lint` | The file's text, before anything compiles. Further imports may only be Mathlib modules. Top-level commands are limited to `theorem`, `lemma`, `def`, `abbrev`, `structure`, `inductive`, `instance`, `open`, `namespace`, `section`, `end`, `variable` and `universe`, with the modifiers `private`, `protected` and `noncomputable`. `set_option` is allowed only as `set_option <maxHeartbeats \| maxRecDepth \| synthInstance.maxHeartbeats \| synthInstance.maxSize> <number> in`, and attributes only as `@[simp]` and `@[local simp]`. The file may not contain `sorry`, `admit`, `axiom`, `native_decide`, `decide := true`, `unsafe`, `partial`, `implemented_by`, `extern`, `opaque`, `macro`, `syntax`, `elab`, `notation`, `initialize`, `run_cmd`, `attribute`, any `#` command or other metaprogramming, a double-quote character, or a control or invisible character. The full list is `BANNED` in `image/check.py`. |
+| `lint` | The file's text, before anything compiles. Further imports may only be Mathlib modules. Top-level commands are limited to `theorem`, `lemma`, `def`, `abbrev`, `structure`, `inductive`, `instance`, `alias`, `open`, `namespace`, `section`, `end`, `variable`, `universe`, `include` and `omit`, with the modifiers `private`, `protected` and `noncomputable`. `set_option` is allowed only as `set_option <maxHeartbeats \| maxRecDepth \| synthInstance.maxHeartbeats \| synthInstance.maxSize> <number> in`, and attributes only as `@[simp]` and `@[local simp]`. The file may not contain `sorry`, `admit`, `axiom`, `native_decide`, `decide := true`, `unsafe`, `partial`, `implemented_by`, `extern`, `opaque`, `macro`, `syntax`, `elab`, `notation`, `initialize`, `run_cmd`, `attribute`, a `#` command or other metaprogramming, a string literal, or a control or invisible character. The full list is `BANNED` in `image/check.py`. The file is read with Left to Solve's Lean lexer, so comments, strings and character literals are found where Lean finds them: a double quote may stand in a comment, and anything Lean could read differently from the lexer is refused. A `#` is a command where the text starts with one of `HASH_COMMANDS`, every `#` command the pinned Lean and packages declare (`image/hash_commands.py` lists them, and the image build fails if one is missing). Elsewhere a `#` is ordinary notation, such as `#s` for the size of a finite set. |
 | `claim` | The claim is the kind the task asks for. A file that answers a value problem (one whose statement compares against a placeholder `<decl>.answer`) is refused here: only a person can judge whether a proposed answer is an explicit value. |
-| `build upstream`, `compile proof` | Lean compiles the file inside the formal-conjectures project, 1,200 seconds per Lean run. |
+| `build upstream`, `compile proof` | Lean compiles the file inside the formal-conjectures project, 1,800 seconds per Lean run for a task posted from release 19 on and 1,200 seconds for a task posted before. |
 | `kernel replay` | `leanchecker` replays every declaration of the compiled file through the kernel. |
 | `check target` | A file the check writes itself imports yours and states the target, `theorem BrainChainRecheck.target : type_of% @<decl> := @OMA.solution` or its negation. What your file says about its own statement does not count. |
 | `axioms` | `#print axioms` on the target lists only `propext`, `Classical.choice` and `Quot.sound`; the result does not use the upstream theorem itself; and the theorem is declared in the module the file imports. |
 | `done` | Accepted. |
+
+`run-check.sh` and `recheck.mjs` give each run 1,800 seconds. To re-check a task posted before release 19, pass 1200 as `run-check.sh`'s fifth argument or `recheck.mjs --timeout 1200`.
 
 A run that times out rejects the file only if a reference proof passes in the same session under the same limit; otherwise the check is undecided. The reference is the proof of `RefactorableNumber.zelinsky_refactorable_progression_conjecture` merged on Left to Solve in pull request 483, fetched into the image and pinned by SHA-256 (`image/reference.json`).
 
@@ -350,7 +352,7 @@ Each step's report says whether the claim matched as stated or only after unfold
 
 - It cannot tell whether a step's prose says what its claim says, or whether the explanation reads well. Each claim sits verbatim under its prose so a reader can compare them.
 - An explanation is at most 60,000 bytes and 100 steps, and a claim at most 2,000 characters.
-- Each Lean run has 1,200 seconds; an explanation whose claims take longer fails.
+- Each Lean run has 1,800 seconds; an explanation whose claims take longer fails.
 
 ## Limits
 
@@ -415,6 +417,7 @@ The `explain` workflow checks the three explanations in `examples/zelinsky/` aga
 | --- | --- |
 | `image/Dockerfile` | The checker for one formal-conjectures commit (default `9097e2f9`, Lean v4.33.1): Ubuntu 24.04 and elan pinned by digest, Mathlib from its cache, every formal-conjectures module built at image time so that a check never writes into the project |
 | `image/check.py` | The check itself: rules, compile, kernel replay, target and axioms |
+| `image/hash_commands.py` | Lists the `#` commands the pinned Lean sources declare; the image build checks `check.py` refuses each one |
 | `image/session.py` | One check as a task asks for it: the claim held to the task's kind, and the reference run after a timeout |
 | `image/statements.py` | The index of every categorised theorem at the commit (`/home/lean/index/statements.json` in the image): module, statement, docstring, whether it is proved upstream, whether it is a value problem |
 | `host/run-check.sh` | One check in a fresh container |
@@ -429,4 +432,4 @@ The `explain` workflow checks the three explanations in `examples/zelinsky/` aga
 
 ## License
 
-MIT. formal-conjectures and Mathlib (both Apache-2.0) are fetched when the image is built and are not part of this repository. The reference proof and the three Left to Solve test files (Apache-2.0) are fetched by pinned SHA-256.
+MIT, except the Lean 4 lexer in `image/check.py`: it is Left to Solve's, copied unchanged and licensed under Apache-2.0 (`LICENSES/Apache-2.0.txt`, attribution in `NOTICE`). formal-conjectures and Mathlib (both Apache-2.0) are fetched when the image is built and are not part of this repository. The reference proof and the three Left to Solve test files (Apache-2.0) are fetched by pinned SHA-256.

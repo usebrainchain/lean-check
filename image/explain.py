@@ -70,6 +70,18 @@ def problem_chars(text: str) -> list:
     return out
 
 
+def uncommented(text: str) -> tuple:
+    """Text as check.py reads it with Left to Solve's lexer: with only its comments blanked, which is what Lean is given;
+    with the insides of character literals blanked too, which is what the lint tokenizes; and what check.py finds wrong
+    with it. Newlines are kept, so positions stay put."""
+    spans, _ = check.lean_scan(text)
+    out = [ch if ch == "\n" else " " for ch in text]
+    for a, b in spans:
+        out[a:b] = text[a:b]
+    code, problems = check.code_of(text)
+    return "".join(out), code, problems
+
+
 def lint_claim(claim: str) -> tuple:
     """The claim as it goes into Lean (comments removed, on one line), or why it cannot."""
     if len(claim) > MAX_CLAIM:
@@ -78,9 +90,11 @@ def lint_claim(claim: str) -> tuple:
                      ("‹", "‹›, which runs a tactic")):
         if ch in claim:
             return None, f"the claim contains {what}"
+    stripped, code, lexical = uncommented(claim)
+    if lexical:
+        return None, f"the claim does not tokenize: {lexical[0]}"
     try:
-        stripped = check.strip_comments(claim)
-        tokens = check.tokenize(stripped)
+        tokens = check.tokenize(code)
     except ValueError as exc:
         return None, f"the claim does not tokenize: {exc}"
     if not tokens:
@@ -501,7 +515,7 @@ def run_explain(doc: dict, proof: Path, claim: str, timeout: int) -> dict:
 
 def source_words(text: str) -> set:
     """Every part of every name the proof's text writes: `Nat.coprime_comm.mp` writes coprime_comm, `h.trans` trans."""
-    return {part for tok in check.tokenize(check.strip_comments(text)) if tok.word for part in check.name_parts(tok.value)}
+    return {part for tok in check.tokenize(uncommented(text)[1]) if tok.word for part in check.name_parts(tok.value)}
 
 
 def coverage(doc: dict, inventory: dict, steps: dict, words: set) -> dict:
@@ -663,7 +677,7 @@ def main() -> int:
     parser.add_argument("proof", type=Path, help="the accepted Lean file")
     parser.add_argument("explanation", type=Path, help="the explanation, Markdown")
     parser.add_argument("--decl", required=True, help="the formal-conjectures theorem the proof proves")
-    parser.add_argument("--timeout", type=int, default=1200, help="seconds allowed for each Lean run")
+    parser.add_argument("--timeout", type=int, default=1800, help="seconds allowed for each Lean run")
     args = parser.parse_args()
     try:
         out, code = report(args.decl, args.proof, args.explanation, args.timeout)

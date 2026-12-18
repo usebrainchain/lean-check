@@ -36,6 +36,7 @@ const USAGE = `usage: host/recheck.mjs [--native | --image <image>] [--checker <
   <proof>    the Lean file the verdict names: a file, an https URL, or pr:<n> for a Left to Solve pull request;
              read from the decision record when left out. For a contract property verdict (version 2), the delivery,
              re-checked against the kit in --kit, with its patches in --blobs
+  --timeout  seconds per Lean run: 1800 (the default) for tasks posted from release 19 on, 1200 for tasks posted before
 
 Exit 0 the re-run agrees with the verdict, 1 it does not, 2 nothing was decided (the re-run could not decide, or an
 input could not be read), 3 the verdict does not stand (signature, checker, form, or the file is not the one it names).`;
@@ -212,12 +213,12 @@ async function recheckKit({ verdict, signer, signed, proofSource, kitDir, blobs,
   };
 }
 
-export async function recheck({ verdict: verdictSource, proof: proofSource, checkers = CHECKERS, verifyOnly = false, native = false, image, timeout = 1200, run = runSession, kit: kitDir, blobs, runKit = runKitSession }) {
+export async function recheck({ verdict: verdictSource, proof: proofSource, checkers = CHECKERS, verifyOnly = false, native = false, image, timeout = 1800, run = runSession, kit: kitDir, blobs, runKit = runKitSession }) {
   const doc = parse(verdictSource.trimStart().startsWith("{") ? verdictSource : (await read(verdictSource, "verdict")).toString("utf8"));
   const signed = signedOf(doc);
   const { verdict, signer, problem } = await standing(signed.text, signed.signature, checkers);
   if (problem) throw new Exit(UNSOUND, problem);
-  if (verdict.version === KIT_VERDICT_VERSION) return recheckKit({ verdict, signer, signed, proofSource, kitDir, blobs, verifyOnly, timeout: timeout === 1200 ? 1800 : timeout, runKit });
+  if (verdict.version === KIT_VERDICT_VERSION) return recheckKit({ verdict, signer, signed, proofSource, kitDir, blobs, verifyOnly, timeout, runKit });
   const pins = { decl: verdict.decl, commit: verdict.commit, kind: verdict.kind, proofSha256: verdict.proofSha256, task: verdict.task, checker: signer };
 
   let proof;
@@ -291,7 +292,7 @@ async function main() {
     console.log(USAGE);
     return AGREES;
   }
-  const timeout = Number(values.timeout ?? 1200);
+  const timeout = Number(values.timeout ?? 1800);
   if (positionals.length < 1 || positionals.length > 2 || (values.native && values.image) || !Number.isInteger(timeout) || timeout <= 0) {
     console.error(USAGE);
     return UNDECIDED;

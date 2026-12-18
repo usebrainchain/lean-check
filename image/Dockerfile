@@ -39,8 +39,10 @@ RUN mkdir -p /opt/lean-check \
  && curl -sSfL -H 'Accept: application/vnd.github.raw+json' -o /opt/lean-check/reference.lean \
       "https://api.github.com/repositories/1471973920/contents/proofs/RefactorableNumber.zelinsky_refactorable_progression_conjecture.lean?ref=424119cca6bcfb8e882a325a81c69b4d9151e761" \
  && echo "0bae6de1ea2c321641a35aef531ec9c8bcd1754db5697481887f8b77433a229e  /opt/lean-check/reference.lean" | sha256sum -c -
-COPY check.py session.py statements.py reference.json /opt/lean-check/
+COPY check.py hash_commands.py session.py statements.py reference.json /opt/lean-check/
 USER lean
+# Every #-command the toolchain and the pinned packages declare must be one check.py refuses.
+RUN python3 -I /opt/lean-check/hash_commands.py --check "$(lean --print-prefix)/src/lean" /home/lean/fc /home/lean/fc/.lake/packages
 RUN python3 -I /opt/lean-check/statements.py --commit "${FC_COMMIT}" --lean "$(cut -d: -f2 lean-toolchain)" \
       < /home/lean/index/extract_names.json > /home/lean/index/statements.json \
  && python3 -I /opt/lean-check/check.py --lint-only --decl "$(python3 -I -c 'import json; print(json.load(open("/opt/lean-check/reference.json"))["decl"])')" /opt/lean-check/reference.lean > /dev/null

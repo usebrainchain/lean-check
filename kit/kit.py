@@ -172,7 +172,7 @@ def delivery_of(raw: bytes) -> dict:
 
 def imports_of(text: str) -> list:
     try:
-        toks = check.tokenize(check.strip_comments(text))
+        toks = check.tokenize(check.code_of(text)[0])
     except ValueError:
         return []
     names, k = [], 0
@@ -194,7 +194,7 @@ def lint(text: str, decl: str, solution: bool) -> dict:
         problems.append(ANSWER_FORM.sub("", p))
     if not solution:
         try:
-            names = {t.value for t in check.tokenize(check.strip_comments(text)) if t.word}
+            names = {t.value for t in check.tokenize(check.code_of(text)[0]) if t.word}
         except ValueError:
             names = set()
         if any(check.name_parts(n)[:1] == ("OMA",) for n in names):
@@ -640,7 +640,7 @@ def admit(kit_path: Path, files: Path, kit_dir: Path, jobs: int) -> dict:
     for p in changed:
         if not (src / p).is_file():
             continue
-        for n, line in enumerate(check.strip_comments((src / p).read_text(encoding="utf-8")).split("\n"), 1):
+        for n, line in enumerate(check.code_of((src / p).read_text(encoding="utf-8"))[0].split("\n"), 1):
             if TRUST.search(line):
                 hits.append(f"{p}:{n}: {line.strip()[:160]}")
     if hits:

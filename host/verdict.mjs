@@ -9,7 +9,7 @@ export const VERDICT_VERSION = 1;
 /** Contract property verdicts: the statement is a theorem of a kit's Challenge.lean about a contract's bytes. */
 export const KIT_VERDICT_VERSION = 2;
 export const KINDS = ["proof", "disproof", "either"];
-export const MAX_PROOF_BYTES = 100_000;
+export const MAX_PROOF_BYTES = 524_288;
 export const MAX_DELIVERY_BYTES = 100_000;
 /** The keys whose verdicts BrainChain stands behind: the lean-check service's, which only that service holds. */
 export const CHECKERS = ["0xf4Dce863d7E45F14b554d4C393F04a8b02793f6A"];
