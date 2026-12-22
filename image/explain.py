@@ -8,6 +8,13 @@ cited term proves exactly the stated claim with no axiom beyond propext, Classic
 proof really uses it. It then checks coverage: every theorem and named `have` of the proof, and every library lemma
 the proof's text names, is explained by a step or listed as skipped with a reason.
 
+The generated file that checks the steps imports the proof, so what it prints can be reworded by the proof's
+instances. It is compiled, and as check.py does for the claim, a step counts only once its theorem is read back from
+the compiled constants: with nothing the compiles started still running, both modules alone in a fresh directory and
+replayed by the kernel, a program that imports only Lean and loads them without their extensions confirms that the
+step's theorem states its claim, which constant proves it, whether the proof's claim reaches that constant and the
+axioms it rests on.
+
 Whether the prose says what its claim says, and whether it reads well, is not decided here.
 
 Prints a JSON report on stdout and a readable one on stderr. Exit 0 passed, 1 failed, 2 undecided.
@@ -473,44 +480,205 @@ open Lean Elab Command Meta in
       ("axioms", BrainChainExplain.names axioms)] ++ base)
 """
 
+# Run with `lean --run` on the compiled explanation, after the kernel replay. Like check.py's RECHECK it imports only
+# Lean and loads the modules as constants alone (`loadExts := false`), so nothing the proof declares takes part. For
+# each step it prints whether its theorem is one the explanation declares, stating exactly its claim, which constant
+# proves it, whether the proof's claim reaches that constant, and the axioms the theorem rests on.
+CONFIRM = """import Lean
+open Lean
+
+def reach (env : Environment) (roots : Array Name) : NameHashSet := Id.run do
+  let mut seen : NameHashSet := {}
+  let mut todo := roots
+  while !todo.isEmpty do
+    let n := todo.back!
+    todo := todo.pop
+    if seen.contains n then continue
+    seen := seen.insert n
+    let some ci := env.find? n | continue
+    todo := todo ++ ci.type.getUsedConstants
+    match ci with
+    | .thmInfo v => todo := todo ++ v.value.getUsedConstants
+    | .defnInfo v => todo := todo ++ v.value.getUsedConstants
+    | .opaqueInfo v => todo := todo ++ v.value.getUsedConstants
+    | .inductInfo v => todo := todo ++ v.ctors.toArray
+    | _ => pure ()
+  return seen
+
+def nameJson (n : Name) : Json :=
+  json% {name: $(n.toString), parts: $(Json.arr (n.components.toArray.map fun
+    | .str _ s => .str s
+    | .num _ k => toJson k
+    | .anonymous => .null))}
+
+def moduleOf (env : Environment) (n : Name) : Option Name :=
+  env.getModuleIdxFor? n >>= (env.header.moduleNames[·.toNat]?)
+
+def main (args : List String) : IO UInt32 := do
+  let indices :: parts@(_ :: _) := args
+    | IO.eprintln "usage: lean --run confirm.lean <step indices, comma separated> <name parts of the claim>"; return 2
+  let claim := parts.foldl Name.str .anonymous
+  let explain := `BrainChainExplain
+  initSearchPath (← findSysroot)
+  let env ← importModules #[{ module := explain }] {} (loadExts := false)
+  let declared (n : Name) := moduleOf env n == some explain
+  let used := reach env #[claim]
+  let steps := (indices.splitOn ",").filterMap String.toNat? |>.toArray.map fun i =>
+    let claimName := Name.mkStr explain s!"claim_{i}"
+    let stepName := Name.mkStr explain s!"step_{i}"
+    let claimDef := match env.find? claimName with
+      | some (.defnInfo d) => if declared claimName && d.type.isProp then some d else none
+      | _ => none
+    match env.find? stepName, claimDef with
+    | some (.thmInfo s), some d =>
+      let states := declared stepName && s.levelParams == d.levelParams &&
+        s.type == mkConst claimName (d.levelParams.map mkLevelParam)
+      let cited := match s.value with
+        | .const c _ => some c
+        | _ => none
+      let axioms := (reach env #[stepName]).toArray.filter fun n => env.find? n matches some (.axiomInfo _)
+      json% {index: $i, step: $states, cited: $(cited.map nameJson), user: $(cited.map (nameJson ∘ privateToUserName)),
+             lifted: $(cited.any fun c => declared c && (explain ++ `Lifted).isPrefixOf c),
+             used: $(cited.any used.contains), axioms: $(Json.arr (axioms.qsort Name.lt |>.map nameJson))}
+    | _, _ => json% {index: $i, step: false, cited: null, user: null, lifted: false, used: false, axioms: []}
+  IO.println (Json.arr steps).compress
+  return 0
+"""
+CONFIRM_FIELDS = {"index": int, "step": bool, "cited": (dict, type(None)), "user": (dict, type(None)),
+                  "lifted": bool, "used": bool, "axioms": list}
+
+
+def is_name(item) -> bool:
+    return isinstance(item, dict) and isinstance(item.get("name"), str) and isinstance(item.get("parts"), list)
+
+
+def read_confirm(stdout: str, indices: list) -> dict:
+    """The driver's one line, held to its exact shape, by step index; anything else is the environment's fault."""
+    lines = [line for line in stdout.splitlines() if line.strip()]
+    if len(lines) != 1:
+        raise Undecided("the step confirmation printed something other than one line:\n" + stdout[-2000:])
+    found = json.loads(lines[0])
+    if not isinstance(found, list) or [f.get("index") if isinstance(f, dict) else None for f in found] != indices:
+        raise Undecided("the step confirmation printed an unexpected result:\n" + lines[0][:2000])
+    for fact in found:
+        if set(fact) != set(CONFIRM_FIELDS) or not all(isinstance(fact[k], t) for k, t in CONFIRM_FIELDS.items()) \
+                or not all(is_name(fact[k]) for k in ("cited", "user") if fact[k] is not None) \
+                or not all(is_name(a) for a in fact["axioms"]):
+            raise Undecided("the step confirmation printed an unexpected result:\n" + lines[0][:2000])
+    return {fact["index"]: fact for fact in found}
+
+
+def compile_explain(lake, work: Path, doc: dict, steps: list, claim: str) -> dict:
+    """Compile the generated file for these steps; its records and the errors on each step's claim line."""
+    olean = work / f"{EXPLAIN}.olean"
+    olean.unlink(missing_ok=True)
+    source, claim_lines, meta_line = explain_file(dict(doc, steps=steps), claim)
+    (work / f"{EXPLAIN}.lean").write_text(source, encoding="utf-8")
+    result = lake.lean(work, "--json", "-R", str(work), "-o", str(olean), str(work / f"{EXPLAIN}.lean"))
+    # The file imports the proof, whose code can run while it compiles; nothing it started may outlive the compile.
+    check.clear_processes()
+    if result["timed_out"]:
+        return {"timeout": True}
+    messages = check.messages_of(result["stdout"])
+    claim_errors, other = {}, []
+    for m in messages:
+        if m["severity"] != "error":
+            continue
+        line = m["line"] or 0
+        if min(claim_lines, default=meta_line) <= line < meta_line:
+            owner = claim_lines[max(n for n in claim_lines if n <= line)]
+            claim_errors.setdefault(owner, m["text"][:600])
+        else:
+            other.append(f"{m['line']}:{m['column']}: {m['text'][:800]}")
+    if other:
+        raise Undecided("the generated explanation file failed:\n" + "\n".join(other[:5]))
+    records = []
+    for m in messages:
+        if m["severity"] == "information" and m["text"].startswith("explain-json "):
+            records.append(json.loads(m["text"][len("explain-json "):]))
+    return {"records": records, "claim_errors": claim_errors, "seconds": result["seconds"]}
+
 
 def run_explain(doc: dict, proof: Path, claim: str, timeout: int) -> dict:
-    """Compile the proof as check.py does, then the generated file; the inventory and each step's record."""
+    """Compile the proof as check.py does, then the generated file; the inventory, each step's record, and for each
+    step whose claim elaborates, what the compiled constants confirm."""
     lake = check.Lake(FC, timeout)
-    work = Path(tempfile.mkdtemp(prefix="explain-"))
+    work, trusted = Path(tempfile.mkdtemp(prefix="explain-")), None
     try:
         (work / f"{check.PROOF_MODULE}.lean").write_bytes(proof.read_bytes())
         build = lake.lean(work, "--json", "-R", str(work), "-o", str(work / f"{check.PROOF_MODULE}.olean"),
                           str(work / f"{check.PROOF_MODULE}.lean"))
+        check.clear_processes()
         if build["timed_out"] or build["code"] != 0 or check.first_errors(check.messages_of(build["stdout"])):
             raise Undecided("the accepted proof did not compile a second time:\n"
                             + "\n".join(check.first_errors(check.messages_of(build["stdout"])) or
                                         [(build["stdout"] + build["stderr"])[-1500:]]))
-        source, claim_lines, meta_line = explain_file(doc, claim)
-        (work / f"{EXPLAIN}.lean").write_text(source, encoding="utf-8")
-        result = lake.lean(work, "--json", "-R", str(work), str(work / f"{EXPLAIN}.lean"))
+        ran = compile_explain(lake, work, doc, doc["steps"], claim)
+        if ran.get("timeout"):
+            return ran
+        claim_errors = ran["claim_errors"]
+        # A claim that does not elaborate leaves no compiled file; the other steps are compiled again without it.
+        steps = [s for s in doc["steps"] if s["index"] not in claim_errors]
+        if claim_errors and steps:
+            ran = compile_explain(lake, work, doc, steps, claim)
+            if ran.get("timeout"):
+                return ran
+            if ran["claim_errors"]:
+                raise Undecided("claims that elaborated once did not elaborate again")
+        ran["claim_errors"] = claim_errors
+        ran["facts"] = {}
+        if not steps:
+            return ran
+
+        oleans = [work / f"{module}.olean" for module in (check.PROOF_MODULE, EXPLAIN)]
+        if any(o.is_symlink() or not o.is_file() for o in oleans):
+            raise Undecided("the compiles left no object file")
+        trusted = Path(tempfile.mkdtemp(prefix="explain-"))
+        for olean in oleans:
+            shutil.copyfile(olean, trusted / olean.name)
+        (trusted / "confirm.lean").write_text(CONFIRM, encoding="utf-8")
+        for module in (check.PROOF_MODULE, EXPLAIN):
+            replay = lake.lean(trusted, module, tool="leanchecker")
+            if replay["timed_out"]:
+                return {"timeout": True}
+            if replay["code"] != 0:
+                detail = (replay["stdout"] + replay["stderr"]).strip()[-1500:]
+                if replay["code"] in (126, 127):
+                    raise Undecided("leanchecker is not available:\n" + detail)
+                return {"rejected": f"the kernel rejected a declaration of {module} on replay: {detail}"}
+        indices = [s["index"] for s in steps]
+        result = lake.lean(trusted, "--run", str(trusted / "confirm.lean"), ",".join(map(str, indices)),
+                           *check.name_parts(claim))
         if result["timed_out"]:
             return {"timeout": True}
-        messages = check.messages_of(result["stdout"])
-        claim_errors, other = {}, []
-        for m in messages:
-            if m["severity"] != "error":
-                continue
-            line = m["line"] or 0
-            if min(claim_lines, default=meta_line) <= line < meta_line:
-                owner = claim_lines[max(n for n in claim_lines if n <= line)]
-                claim_errors.setdefault(owner, m["text"][:600])
-            else:
-                other.append(f"{m['line']}:{m['column']}: {m['text'][:800]}")
-        if other:
-            raise Undecided("the generated explanation file failed:\n" + "\n".join(other[:5]))
-        records = []
-        for m in messages:
-            if m["severity"] == "information" and m["text"].startswith("explain-json "):
-                records.append(json.loads(m["text"][len("explain-json "):]))
-        return {"records": records, "claim_errors": claim_errors, "seconds": result["seconds"]}
+        if result["code"] != 0:
+            raise Undecided("the step confirmation failed:\n" + (result["stdout"] + result["stderr"])[-2000:])
+        ran["facts"] = read_confirm(result["stdout"], indices)
+        return ran
     finally:
         shutil.rmtree(work, ignore_errors=True)
+        if trusted:
+            shutil.rmtree(trusted, ignore_errors=True)
+
+
+def confirmed(step: dict, fact: dict) -> list:
+    """What the compiled constants contradict in a step its record calls proved."""
+    decl, local, _ = TAG.fullmatch(step["cites"]).groups()
+    if not fact["step"]:
+        return ["the compiled explanation has no theorem that proves the claim with the cited term"]
+    if fact["cited"] is None:
+        return ["the claim is proved by a term other than a constant"]
+    if local and not fact["lifted"]:
+        return [f"the claim is proved by {fact['cited']['name']}, not by a have of {decl}"]
+    if not local and tuple(fact["user"]["parts"]) != check.name_parts(decl):
+        return [f"the claim is proved by {fact['user']['name']}, not by {decl}"]
+    problems = []
+    outside = [a["name"] for a in fact["axioms"] if tuple(a["parts"]) not in check.ALLOWED]
+    if outside:
+        problems.append(f"rests on {', '.join(outside)}, outside propext, Classical.choice and Quot.sound")
+    if not local and not fact["used"]:
+        problems.append(f"{step['cites']} is not used by the proof")
+    return problems
 
 
 def source_words(text: str) -> set:
@@ -601,6 +769,9 @@ def report(decl: str, proof: Path, explanation: Path, timeout: int) -> tuple:
     if ran.get("timeout"):
         problems.append(f"the explanation's claims did not finish checking within {timeout} s")
         return done(1)
+    if ran.get("rejected"):
+        problems.append(ran["rejected"])
+        return done(1)
     inventory = next((r for r in ran["records"] if r["record"] == "inventory"), None)
     if inventory is None:
         raise Undecided("the generated explanation file printed no inventory")
@@ -614,13 +785,17 @@ def report(decl: str, proof: Path, explanation: Path, timeout: int) -> tuple:
             raise Undecided(f"step {s['index']} was not checked")
         r = dict(r)
         problems_here = [r["problem"]] if r.get("problem") else []
-        allowed = {"propext", "Classical.choice", "Quot.sound"}
-        outside = [a for a in r.get("axioms", []) if a not in allowed]
-        if r.get("ok") and outside:
-            problems_here.append(f"rests on {', '.join(sorted(outside))}, outside propext, Classical.choice and "
-                                 f"Quot.sound")
-        if r.get("ok") and r.get("uses") == "not used by the proof":
-            problems_here.append(f"{s['cites']} is not used by the proof")
+        fact = ran["facts"].get(s["index"])
+        if r.get("ok"):
+            # The record says proved; the axioms, the cited constant and its use are the compiled constants'.
+            if fact is None:
+                raise Undecided(f"step {s['index']} was not confirmed")
+            r["axioms"] = [a["name"] for a in fact["axioms"]]
+            problems_here.extend(confirmed(s, fact))
+            if fact["step"] and fact["user"]:
+                r["cited"] = fact["user"]["name"]
+            if "/" not in s["cites"] and not fact["used"]:
+                r["uses"] = "not used by the proof"
         r["ok"] = r.get("ok", False) and not problems_here
         r["problems"] = problems_here
         r["cited_tag"] = s["cites"] if "/" in s["cites"] else r.get("cited", s["cites"])
