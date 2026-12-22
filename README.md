@@ -8,6 +8,8 @@ And it checks explanations of accepted proofs: each step must cite something the
 
 The Lean kernel is deterministic. Given a signed verdict and the file it names, you can run the same check yourself and see whether it reaches the same decision.
 
+The current release is v0.3.0. [CHANGELOG.md](CHANGELOG.md) lists what each release changed.
+
 ## Re-check a verdict
 
 You need Docker on an x86-64 machine, Node.js 22 or later and about 30 GB of free disk.
@@ -82,9 +84,9 @@ The check runs in stages, and a verdict names the stage it stopped at.
 | `lint` | The file's text, before anything compiles. Further imports may only be Mathlib modules. Top-level commands are limited to `theorem`, `lemma`, `def`, `abbrev`, `structure`, `inductive`, `instance`, `alias`, `open`, `namespace`, `section`, `end`, `variable`, `universe`, `include` and `omit`, with the modifiers `private`, `protected` and `noncomputable`. `set_option` is allowed only as `set_option <maxHeartbeats \| maxRecDepth \| synthInstance.maxHeartbeats \| synthInstance.maxSize> <number> in`, and attributes only as `@[simp]` and `@[local simp]`. The file may not contain `sorry`, `admit`, `axiom`, `native_decide`, `decide := true`, `unsafe`, `partial`, `implemented_by`, `extern`, `opaque`, `macro`, `syntax`, `elab`, `notation`, `initialize`, `run_cmd`, `attribute`, a `#` command or other metaprogramming, a string literal, or a control or invisible character. The full list is `BANNED` in `image/check.py`. The file is read with Left to Solve's Lean lexer, so comments, strings and character literals are found where Lean finds them: a double quote may stand in a comment, and anything Lean could read differently from the lexer is refused. A `#` is a command where the text starts with one of `HASH_COMMANDS`, every `#` command the pinned Lean and packages declare (`image/hash_commands.py` lists them, and the image build fails if one is missing). Elsewhere a `#` is ordinary notation, such as `#s` for the size of a finite set. |
 | `claim` | The claim is the kind the task asks for. A file that answers a value problem (one whose statement compares against a placeholder `<decl>.answer`) is refused here: only a person can judge whether a proposed answer is an explicit value. |
 | `build upstream`, `compile proof` | Lean compiles the file inside the formal-conjectures project, 1,800 seconds per Lean run for a task posted from release 19 on and 1,200 seconds for a task posted before. |
-| `kernel replay` | `leanchecker` replays every declaration of the compiled file through the kernel. |
-| `check target` | A file the check writes itself imports yours and states the target, `theorem BrainChainRecheck.target : type_of% @<decl> := @OMA.solution` or its negation. What your file says about its own statement does not count. |
-| `axioms` | `#print axioms` on the target lists only `propext`, `Classical.choice` and `Quot.sound`; the result does not use the upstream theorem itself; and the theorem is declared in the module the file imports. |
+| `kernel replay` | `leanchecker` replays every declaration of the compiled file through the kernel. In the image, every process the compile started is stopped first, and the compiled module goes on alone, copied into a fresh directory. |
+| `check target` | A program the check carries (`RECHECK` in `image/check.py`) imports only Lean and loads your compiled file as constants, without its extensions: nothing the file declares, such as an instance or notation, takes part, and none of its code runs. `OMA.solution` must be a theorem your file declares, and its type must be the pinned declaration's (or its negation, for `OMA.disproof`), compared as expressions. What your file says about its own statement does not count. |
+| `axioms` | The axioms the claim reaches, read off the constants, are only `propext`, `Classical.choice` and `Quot.sound`; the result does not use the upstream theorem itself; and the theorem is declared in the module the file imports. |
 | `done` | Accepted. |
 
 `run-check.sh` and `recheck.mjs` give each run 1,800 seconds. To re-check a task posted before release 19, pass 1200 as `run-check.sh`'s fifth argument or `recheck.mjs --timeout 1200`.
@@ -385,6 +387,8 @@ On every push the `recheck` workflow re-checks these six cases on GitHub's runne
 | `sorry` | `test/fixtures/zelinsky-sorry.lean` | rejected at `lint`: `sorry` |
 | `upstream` | `test/fixtures/zelinsky-upstream.lean` | rejected at `axioms`: it uses the upstream theorem, which depends on `sorryAx` |
 | `axiom` | `test/fixtures/zelinsky-axiom.lean` | rejected at `lint`: `axiom` |
+
+The same workflow runs `test/recheck_test.py`: whole checks with Lean on a small project shaped like formal-conjectures, where a genuine proof is accepted and a file whose instances change how Lean renders its messages is rejected at `axioms`. Locally, `python3 -I test/recheck_test.py` needs elan, which fetches the Lean release in `test/cases.json` on first use.
 
 The Left to Solve files are fetched at their merge commits and must match the SHA-256 in `test/cases.json`. The test verdicts are signed by a key made for the purpose and then discarded; its address is `checker` in `test/cases.json`. `node test/sign.mjs` signs them again with a new key after a case changes.
 

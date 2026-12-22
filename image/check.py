@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
 """Re-check a Left to Solve proof file against the pinned formal-conjectures statement.
 
-Stages: lint the file against the board's rules, compile it inside the formal-conjectures
-lake project and replay it through the kernel, then compile a generated file that imports
-it, states the target itself and prints the axioms the result depends on.
+Stages: lint the file against the board's rules and compile it inside the formal-conjectures
+lake project. Then, with nothing the compile started still running and the compiled module
+alone in a fresh directory, replay it through the kernel and read the claim from its
+constants: a program that does not import the file and loads none of its extensions
+compares the claim's type with the pinned declaration's and lists the axioms it reaches.
+Nothing the file declares (instances, notation, options) takes part in that reading.
 
 Prints one JSON verdict on stdout. Exit 0 accepted, 1 rejected, 2 environment problem.
 """
@@ -25,6 +28,7 @@ import unicodedata
 from pathlib import Path
 
 ALLOWED_AXIOMS = ("propext", "Classical.choice", "Quot.sound")
+ALLOWED = {tuple(a.split(".")) for a in ALLOWED_AXIOMS}
 # alias names an existing constant under another name: one more declaration the kernel replays and the axiom walk reads.
 DECLARATIONS = {"theorem", "lemma", "def", "abbrev", "structure", "inductive", "instance", "alias"}
 # include and omit only choose which section variables a declaration takes; the target check sees its type.
@@ -66,8 +70,6 @@ HASH_COMMANDS = (
     "#with_exporting",
 )
 PROOF_MODULE = "BrainChainRecheckProof"
-TARGET_MODULE = "BrainChainRecheckTarget"
-TARGET = "BrainChainRecheck.target"
 OPEN, CLOSE = "([{⟨⦃‹⟪", ")]}⟩⦄›⟫"
 NAME_PART = r"(?:«[^«»\n]+»|[^\W\d][\w'!?]*)"
 DECL_RE = re.compile(rf"{NAME_PART}(?:\.{NAME_PART})*")
@@ -679,29 +681,49 @@ def module_path(module: str) -> str:
     return "/".join(name_parts(module)) + ".lean"
 
 
-def target_file(decl: str, kind: str, answer: bool) -> str:
-    """The generated file. Line 3 states the target; errors there mean the claim does not prove it.
+# Run with `lean --run` after the kernel replay. It imports only Lean, so the proof file has no say in how it is
+# elaborated, and loads the compiled proof module as constants alone (`loadExts := false`): no instance, notation,
+# option or other extension the file declares is loaded, and none of its code runs. The claim is compared with the
+# pinned declaration's type as an expression, the axioms are read off the constants, and the result is printed as one
+# line of JSON that holds names only as data.
+RECHECK = """import Lean
+open Lean
 
-    The #eval walks every constant the result reaches. For an answer claim it does not look
-    inside the upstream placeholder `<decl>.answer`, whose value is `sorry` by construction, so
-    the axioms it reports are those of the proof and of OMA.answer alone.
-    """
-    if kind == "refutation":
-        claim, stated = "OMA.disproof", f"¬ (type_of% @{decl})"
-    elif answer:
-        claim, stated = "OMA.solution", f"{decl}.answer = OMA.answer → type_of% @{decl}"
-    else:
-        claim, stated = "OMA.solution", f"type_of% @{decl}"
-    placeholder = f"`{decl}.answer" if answer else "Name.anonymous"
-    return f"""import {PROOF_MODULE}
+partial def matchLevel (σ : NameMap Level) : Level → Level → Option (NameMap Level)
+  | .param p, l => match σ.find? p with
+    | some l' => if l' == l then some σ else none
+    | none => some (σ.insert p l)
+  | .zero, .zero => some σ
+  | .succ a, .succ b => matchLevel σ a b
+  | .max a b, .max c d => matchLevel σ a c >>= (matchLevel · b d)
+  | .imax a b, .imax c d => matchLevel σ a c >>= (matchLevel · b d)
+  | _, _ => none
 
-theorem {TARGET} : {stated} := @{claim}
+def matchLevels (σ : NameMap Level) : List Level → List Level → Option (NameMap Level)
+  | [], [] => some σ
+  | a :: as, b :: bs => matchLevel σ a b >>= (matchLevels · as bs)
+  | _, _ => none
 
-#print axioms {TARGET}
+-- The claim's type is the pinned one once the claim's own universe parameters are instantiated, up to binder names
+-- and metadata. Both sides are walked in step, so the work is bounded by the pinned side.
+partial def matchExpr (σ : NameMap Level) : Expr → Expr → Option (NameMap Level)
+  | .mdata _ a, b => matchExpr σ a b
+  | a, .mdata _ b => matchExpr σ a b
+  | .bvar i, .bvar j => if i == j then some σ else none
+  | .sort u, .sort v => matchLevel σ u v
+  | .const m us, .const n vs => if m == n then matchLevels σ us vs else none
+  | .app f a, .app g b => matchExpr σ f g >>= (matchExpr · a b)
+  | .lam _ t b _, .lam _ u c _ => matchExpr σ t u >>= (matchExpr · b c)
+  | .forallE _ t b _, .forallE _ u c _ => matchExpr σ t u >>= (matchExpr · b c)
+  | .letE _ t v b _, .letE _ u w c _ => matchExpr σ t u >>= (matchExpr · v w) >>= (matchExpr · b c)
+  | .lit l, .lit m => if l == m then some σ else none
+  | .proj s i a, .proj t j b => if s == t && i == j then matchExpr σ a b else none
+  | _, _ => none
 
-open Lean in
-def BrainChainRecheck.reach (env : Environment) (roots : Array Name) (sealed : Name) : NameHashSet := Id.run do
-  let mut seen : NameHashSet := {{}}
+-- Every constant reachable from the roots through types and values. An answer claim's walk does not look inside the
+-- upstream placeholder `<decl>.answer`, whose value is `sorry` by construction.
+def reach (env : Environment) (roots : Array Name) (sealed : Name) : NameHashSet := Id.run do
+  let mut seen : NameHashSet := {}
   let mut todo := roots
   while !todo.isEmpty do
     let n := todo.back!
@@ -719,21 +741,108 @@ def BrainChainRecheck.reach (env : Environment) (roots : Array Name) (sealed : N
     | _ => pure ()
   return seen
 
-open Lean Elab Command in
-#eval show CommandElabM Unit from do
-  let env ← getEnv
-  let upstream := `{decl}
-  let seen := BrainChainRecheck.reach env #[`{TARGET}] {placeholder}
-  let axioms := seen.toList.filter fun n => env.find? n matches some (.axiomInfo _)
-  let home ← findModuleOf? upstream
-  logInfo m!"recheck-module {{(home.map (·.toString)).getD "none"}}"
-  logInfo m!"recheck-upstream-used {{seen.contains upstream}}"
-  logInfo m!"recheck-axioms {{axioms}}"
-  if {"true" if answer else "false"} then
-    let fromAnswer := BrainChainRecheck.reach env #[`OMA.answer] Name.anonymous
-    let near := fromAnswer.toList.filter fun n => upstream.getRoot.isPrefixOf n
-    logInfo m!"recheck-answer-reaches {{near}}"
+def nameJson (n : Name) : Json :=
+  json% {name: $(n.toString), parts: $(Json.arr (n.components.toArray.map fun
+    | .str _ s => .str s
+    | .num _ k => toJson k
+    | .anonymous => .null))}
+
+def namesJson (ns : Array Name) : Json :=
+  .arr (ns.qsort Name.lt |>.map nameJson)
+
+def moduleOf (env : Environment) (n : Name) : Option Name :=
+  env.getModuleIdxFor? n >>= (env.header.moduleNames[·.toNat]?)
+
+def statesPinned (kind : String) (decl : Name) (pinned claim : Expr) : Bool :=
+  let σ : NameMap Level := {}
+  match kind, claim.consumeMData with
+  | "proof", c => (matchExpr σ c pinned).isSome
+  | "refutation", c => (matchExpr σ c (mkApp (mkConst ``Not) pinned)).isSome
+  | "answer", .forallE _ eq body _ =>
+    let eq := eq.consumeMData
+    eq.isAppOfArity ``Eq 3 && eq.appFn!.appArg!.consumeMData.isConstOf (decl ++ `answer)
+      && eq.appArg!.consumeMData.isConstOf `OMA.answer && (matchExpr σ body pinned).isSome
+  | _, _ => false
+
+def axiomsOf (env : Environment) (seen : NameHashSet) : Array Name :=
+  seen.toArray.filter fun n => env.find? n matches some (.axiomInfo _)
+
+def main (args : List String) : IO UInt32 := do
+  let kind :: parts@(_ :: _) := args
+    | IO.eprintln "usage: lean --run recheck.lean <proof|refutation|answer> <name parts of the declaration>"; return 2
+  let decl := parts.foldl Name.str .anonymous
+  let proof := `BrainChainRecheckProof
+  let claimName := if kind == "refutation" then `OMA.disproof else `OMA.solution
+  let answer := kind == "answer"
+  initSearchPath (← findSysroot)
+  let env ← importModules #[{ module := proof }] {} (loadExts := false)
+  let declared (n : Name) := moduleOf env n == some proof
+  let some pinned := env.find? decl
+    | IO.println (json% {upstream: null}).compress; return 0
+  let claim := env.find? claimName
+  let seen := reach env #[claimName] (if answer then decl ++ `answer else .anonymous)
+  let near := if answer then (reach env #[`OMA.answer] .anonymous).toArray.filter (decl.getRoot.isPrefixOf ·) else #[]
+  IO.println <| Json.compress <| json% {
+    upstream: $(nameJson ((moduleOf env decl).getD .anonymous)),
+    claim: $(claim.isSome),
+    claimTheorem: $(claim.any (· matches .thmInfo _)),
+    claimDeclared: $(declared claimName),
+    states: $(claim.any fun c => statesPinned kind decl pinned.type c.type),
+    axioms: $(namesJson (axiomsOf env seen)),
+    printedAxioms: $(namesJson (axiomsOf env (reach env #[claimName] .anonymous))),
+    upstreamUsed: $(seen.contains decl),
+    answerDeclared: $(!answer || (env.find? `OMA.answer).any (· matches .defnInfo _) && declared `OMA.answer),
+    answerReaches: $(namesJson near)
+  }
+  return 0
 """
+STATED = {"proof": "type_of% @{decl}", "refutation": "¬ (type_of% @{decl})",
+          "answer": "{decl}.answer = OMA.answer → type_of% @{decl}"}
+RECHECK_FIELDS = {"upstream": dict, "claim": bool, "claimTheorem": bool, "claimDeclared": bool, "states": bool,
+                  "axioms": list, "printedAxioms": list, "upstreamUsed": bool, "answerDeclared": bool,
+                  "answerReaches": list}
+
+
+def read_recheck(stdout: str) -> dict:
+    """The driver's one line, held to its exact shape; anything else is the environment's fault."""
+    lines = [line for line in stdout.splitlines() if line.strip()]
+    if len(lines) != 1:
+        raise EnvironmentProblem("the recheck printed something other than one line:\n" + stdout[-2000:])
+    found = json.loads(lines[0])
+    if found == {"upstream": None}:
+        return found
+    if not isinstance(found, dict) or set(found) != set(RECHECK_FIELDS) or \
+            not all(isinstance(found[k], t) for k, t in RECHECK_FIELDS.items()):
+        raise EnvironmentProblem("the recheck printed an unexpected result:\n" + lines[0][:2000])
+    for key in ("axioms", "printedAxioms", "answerReaches"):
+        for item in found[key]:
+            if not (isinstance(item, dict) and isinstance(item.get("name"), str) and isinstance(item.get("parts"), list)):
+                raise EnvironmentProblem("the recheck printed an unexpected name:\n" + lines[0][:2000])
+    return found
+
+
+def clear_processes():
+    """Stop every other process in the container, so nothing the proof's compile started is still running when the
+    steps that decide run. Only as the container's first process (session.py under docker): anywhere else -1 would
+    mean every process this user may signal."""
+    if os.getpid() != 1:
+        return
+    try:
+        os.kill(-1, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+    deadline = time.monotonic() + 10
+    while True:
+        try:
+            while os.waitpid(-1, os.WNOHANG)[0]:
+                pass
+        except ChildProcessError:
+            pass
+        if not any(p.isdigit() and p != "1" for p in os.listdir("/proc")):
+            return
+        if time.monotonic() > deadline:
+            raise EnvironmentProblem("processes the proof's compile started did not stop")
+        time.sleep(0.05)
 
 
 class Lake:
@@ -799,12 +908,15 @@ def check(fc: Path, decl: str, proof: Path, timeout: int, lint_only: bool) -> tu
     verdict["stage"] = "build upstream"
     lake.build(module)
 
-    work = Path(tempfile.mkdtemp(prefix="recheck-"))
+    work, trusted = Path(tempfile.mkdtemp(prefix="recheck-")), None
     try:
         (work / f"{PROOF_MODULE}.lean").write_bytes(raw)
         verdict["stage"] = "compile proof"
         build = lake.lean(work, "--json", "-R", str(work), "-o", str(work / f"{PROOF_MODULE}.olean"),
                           str(work / f"{PROOF_MODULE}.lean"))
+        # The compile ran the file's elaboration. Nothing it started may run on into the steps that decide, or into
+        # the reference run that follows a timeout.
+        clear_processes()
         messages = messages_of(build["stdout"])
         verdict["compile_seconds"] = build["seconds"]
         if build["timed_out"]:
@@ -816,8 +928,17 @@ def check(fc: Path, decl: str, proof: Path, timeout: int, lint_only: bool) -> tu
             detail = errors or [(build["stdout"] + build["stderr"])[-1500:].strip()]
             return done(1, "the proof file does not compile: " + detail[0], errors=detail)
 
+        # Only the object file goes on, alone in a fresh directory, so no other file the compile wrote can stand in
+        # for a module.
+        olean = work / f"{PROOF_MODULE}.olean"
+        if olean.is_symlink() or not olean.is_file():
+            raise EnvironmentProblem("the compile left no object file")
+        trusted = Path(tempfile.mkdtemp(prefix="recheck-"))
+        shutil.copyfile(olean, trusted / olean.name)
+        (trusted / "recheck.lean").write_text(RECHECK, encoding="utf-8")
+
         verdict["stage"] = "kernel replay"
-        replay = lake.lean(work, PROOF_MODULE, tool="leanchecker")
+        replay = lake.lean(trusted, PROOF_MODULE, tool="leanchecker")
         if replay["timed_out"]:
             return done(1, f"the kernel replay did not finish within {timeout} s")
         if replay["code"] != 0:
@@ -828,43 +949,39 @@ def check(fc: Path, decl: str, proof: Path, timeout: int, lint_only: bool) -> tu
 
         verdict["stage"] = "check target"
         answer = linted["answer"] is not None
-        (work / f"{TARGET_MODULE}.lean").write_text(target_file(decl, linted["kind"], answer), encoding="utf-8")
-        result = lake.lean(work, "--json", "-R", str(work), str(work / f"{TARGET_MODULE}.lean"))
-        messages = messages_of(result["stdout"])
+        form = "answer" if answer else linted["kind"]
+        result = lake.lean(trusted, "--run", str(trusted / "recheck.lean"), form, *name_parts(decl))
         if result["timed_out"]:
             return done(1, f"the target check did not finish within {timeout} s")
+        if result["code"] != 0:
+            raise EnvironmentProblem("the recheck failed:\n" + (result["stdout"] + result["stderr"])[-2000:])
+        found = read_recheck(result["stdout"])
         claim = "OMA.disproof" if linted["kind"] == "refutation" else "OMA.solution"
-        stated = [m for m in messages if m["severity"] == "error" and m["line"] == 3]
-        if stated:
-            return done(1, f"{claim} does not prove the pinned statement: {stated[0]['text'][:600]}",
-                        errors=first_errors(stated))
-        if result["code"] != 0 or first_errors(messages):
-            raise EnvironmentProblem("the generated target file failed:\n"
-                                     + "\n".join(first_errors(messages) or [result["stderr"][-2000:]]))
-        info = "\n".join(m["text"] for m in messages if m["severity"] == "information")
-        printed = parse_axioms(info)
-        found = {key: re.search(rf"recheck-{key} (.*)", info) for key in ("module", "upstream-used", "axioms")}
-        reaches = re.search(r"recheck-answer-reaches (.*)", info)
-        if printed is None or not all(found.values()) or (answer and not reaches):
-            raise EnvironmentProblem("could not read the target file's output:\n" + info[-2000:])
-        walked = names_of(found["axioms"].group(1))
+        if found["upstream"] is None:
+            return done(1, f"{claim} does not prove the pinned statement: {decl} is not declared in {module} "
+                           "or the modules it imports")
+        if not (found["claim"] and found["claimTheorem"] and found["claimDeclared"]):
+            return done(1, f"{claim} is not a theorem the file declares")
+        if not found["states"]:
+            return done(1, f"{claim} does not prove the pinned statement: its type is not "
+                           f"{STATED[form].format(decl=decl)} with {decl} as pinned")
+        verdict["axioms"] = [a["name"] for a in found["axioms"]]
         # For an answer claim the printed list includes the placeholder's sorryAx; the walk leaves it out.
-        verdict["axioms"] = sorted(walked, key=lambda a: printed.index(a) if a in printed else len(printed)) \
-            if answer else printed
         if answer:
-            verdict["printed_axioms"] = printed
+            verdict["printed_axioms"] = [a["name"] for a in found["printedAxioms"]]
         verdict["stage"] = "axioms"
-        home = found["module"].group(1).strip()
-        if name_parts(home) != name_parts(module):
-            return done(1, f"the file imports {module}, but {decl} is declared in {home}")
+        if tuple(found["upstream"]["parts"]) != name_parts(module):
+            return done(1, f"the file imports {module}, but {decl} is declared in {found['upstream']['name']}")
         reasons = []
-        outside = [a for a in verdict["axioms"] if a not in ALLOWED_AXIOMS]
+        outside = [a["name"] for a in found["axioms"] if tuple(a["parts"]) not in ALLOWED]
         if outside:
             reasons.append(f"depends on {', '.join(outside)}, outside {{{', '.join(ALLOWED_AXIOMS)}}}")
-        if found["upstream-used"].group(1).strip() == "true":
+        if found["upstreamUsed"]:
             reasons.append(f"uses the upstream declaration {decl} itself")
-        if answer and names_of(reaches.group(1)):
-            reasons.append(f"builds OMA.answer from {', '.join(names_of(reaches.group(1))[:5])}")
+        if not found["answerDeclared"]:
+            reasons.append("takes an OMA.answer that is not a definition of the file")
+        if found["answerReaches"]:
+            reasons.append(f"builds OMA.answer from {', '.join(a['name'] for a in found['answerReaches'][:5])}")
         if reasons:
             return done(1, "axioms: the result " + " and ".join(reasons))
         verdict["stage"] = "done"
@@ -875,19 +992,8 @@ def check(fc: Path, decl: str, proof: Path, timeout: int, lint_only: bool) -> tu
         return done(0, f"the kernel accepts {claim} as a {linted['kind']} of the pinned statement {decl}")
     finally:
         shutil.rmtree(work, ignore_errors=True)
-
-
-def names_of(listing: str) -> list:
-    return [a for a in re.split(r"[\[\],\s]+", listing) if a]
-
-
-def parse_axioms(info: str):
-    if f"'{TARGET}' does not depend on any axioms" in info:
-        return []
-    match = re.search(rf"'{re.escape(TARGET)}' depends on axioms: \[([^\]]*)\]", info)
-    if not match:
-        return None
-    return names_of(match.group(1))
+        if trusted:
+            shutil.rmtree(trusted, ignore_errors=True)
 
 
 def main() -> int:

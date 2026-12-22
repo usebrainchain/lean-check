@@ -64,6 +64,81 @@ GIT = ["git", "-c", "safe.directory=*", "-c", "core.hooksPath=/dev/null", "-c", 
        "-c", "user.email=check@localhost", "-c", "advice.detachedHead=false"]
 
 
+# Compare.lean, the file the check writes to state the target and list its axioms (see the README), and how its
+# output is read.
+TARGET = "BrainChainRecheck.target"
+
+
+def target_file(decl: str, kind: str, answer: bool) -> str:
+    """The generated file. Line 3 states the target; errors there mean the claim does not prove it.
+
+    The #eval walks every constant the result reaches. For an answer claim it does not look
+    inside the upstream placeholder `<decl>.answer`, whose value is `sorry` by construction, so
+    the axioms it reports are those of the proof and of OMA.answer alone.
+    """
+    if kind == "refutation":
+        claim, stated = "OMA.disproof", f"¬ (type_of% @{decl})"
+    elif answer:
+        claim, stated = "OMA.solution", f"{decl}.answer = OMA.answer → type_of% @{decl}"
+    else:
+        claim, stated = "OMA.solution", f"type_of% @{decl}"
+    placeholder = f"`{decl}.answer" if answer else "Name.anonymous"
+    return f"""import {PROOF_MODULE}
+
+theorem {TARGET} : {stated} := @{claim}
+
+#print axioms {TARGET}
+
+open Lean in
+def BrainChainRecheck.reach (env : Environment) (roots : Array Name) (sealed : Name) : NameHashSet := Id.run do
+  let mut seen : NameHashSet := {{}}
+  let mut todo := roots
+  while !todo.isEmpty do
+    let n := todo.back!
+    todo := todo.pop
+    if seen.contains n then continue
+    seen := seen.insert n
+    let some ci := env.find? n | continue
+    todo := todo ++ ci.type.getUsedConstants
+    if n == sealed then continue
+    match ci with
+    | .thmInfo v => todo := todo ++ v.value.getUsedConstants
+    | .defnInfo v => todo := todo ++ v.value.getUsedConstants
+    | .opaqueInfo v => todo := todo ++ v.value.getUsedConstants
+    | .inductInfo v => todo := todo ++ v.ctors.toArray
+    | _ => pure ()
+  return seen
+
+open Lean Elab Command in
+#eval show CommandElabM Unit from do
+  let env ← getEnv
+  let upstream := `{decl}
+  let seen := BrainChainRecheck.reach env #[`{TARGET}] {placeholder}
+  let axioms := seen.toList.filter fun n => env.find? n matches some (.axiomInfo _)
+  let home ← findModuleOf? upstream
+  logInfo m!"recheck-module {{(home.map (·.toString)).getD "none"}}"
+  logInfo m!"recheck-upstream-used {{seen.contains upstream}}"
+  logInfo m!"recheck-axioms {{axioms}}"
+  if {"true" if answer else "false"} then
+    let fromAnswer := BrainChainRecheck.reach env #[`OMA.answer] Name.anonymous
+    let near := fromAnswer.toList.filter fun n => upstream.getRoot.isPrefixOf n
+    logInfo m!"recheck-answer-reaches {{near}}"
+"""
+
+
+def names_of(listing: str) -> list:
+    return [a for a in re.split(r"[\[\],\s]+", listing) if a]
+
+
+def parse_axioms(info: str):
+    if f"'{TARGET}' does not depend on any axioms" in info:
+        return []
+    match = re.search(rf"'{re.escape(TARGET)}' depends on axioms: \[([^\]]*)\]", info)
+    if not match:
+        return None
+    return names_of(match.group(1))
+
+
 class Rejected(Exception):
     def __init__(self, stage: str, reason: str, errors: list | None = None):
         super().__init__(reason)
@@ -463,7 +538,7 @@ def decide(kit_dir: Path, decl: str, raw: bytes, blobs: Path, scratch: Path, tim
 
         verdict["stage"] = "check target"
         compare = work / "Compare.lean"
-        compare.write_text(check.target_file(decl, "proof", False), encoding="utf-8")
+        compare.write_text(target_file(decl, "proof", False), encoding="utf-8")
         seconds = left()
         result = lean(model, ["--json", "-R", work, compare], [kit_dir / "challenge"], [out, work], seconds)
         messages = check.messages_of(result["stdout"])
@@ -476,7 +551,7 @@ def decide(kit_dir: Path, decl: str, raw: bytes, blobs: Path, scratch: Path, tim
         if result["code"] != 0 or check.first_errors(messages):
             raise check.EnvironmentProblem("Compare.lean failed:\n" + "\n".join(check.first_errors(messages) or [result["stderr"][-2000:]]))
         info = "\n".join(m["text"] for m in messages if m["severity"] == "information")
-        printed = check.parse_axioms(info)
+        printed = parse_axioms(info)
         found = {key: re.search(rf"recheck-{key} (.*)", info) for key in ("module", "upstream-used", "axioms")}
         if printed is None or not all(found.values()):
             raise check.EnvironmentProblem("could not read Compare.lean's output:\n" + info[-2000:])
@@ -675,7 +750,7 @@ def admit(kit_path: Path, files: Path, kit_dir: Path, jobs: int) -> dict:
     info = "\n".join(x["text"] for x in check.messages_of(listed["stdout"]) if x["severity"] == "information")
     decls = {}
     for name, axioms in re.findall(r"^recheck-theorem (\S+) \[(.*)\]$", info, re.M):
-        decls[name] = check.names_of(axioms)
+        decls[name] = names_of(axioms)
     if listed["code"] != 0 or not decls:
         raise SystemExit("could not list Challenge.lean's theorems:\n" + (listed["stdout"] + listed["stderr"])[-2000:])
     loose = {n: [a for a in ax if a not in check.ALLOWED_AXIOMS] for n, ax in decls.items()}
