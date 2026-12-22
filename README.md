@@ -222,20 +222,10 @@ The check runs without network, with the admitted kit read-only. The chain is re
 | `lint` | Every module `Solution.lean` reaches: the rules, and that each import is a built model module or an added one |
 | `compile modules`, `compile proof` | The added modules in import order, then the solution |
 | `kernel replay` | `leanchecker` replays every added module and the solution |
-| `check target` | `Compare.lean`, below |
+| `check target` | The exact-match rule, below |
 | `axioms` | Only `propext`, `Classical.choice` and `Quot.sound`; the result does not use the kit's own sorry'd statement; and the statement is declared in `BrainChainKit.Challenge` |
 
-`Compare.lean` is the exact-match rule. The check writes it itself, imports the compiled solution, and states the target from the kit's compiled `Challenge.lean`:
-
-```lean
-import BrainChainRecheckProof
-
-theorem BrainChainRecheck.target : type_of% @BrainChainKit.Stock.supply := @OMA.solution
-
-#print axioms BrainChainRecheck.target
-```
-
-followed by the same walk over every constant the result reaches as a formal-conjectures proof gets. `type_of%` takes the statement from the kit's compiled challenge, so what the solution says about its own statement does not count, and the statement names the model's code constant, whose bytes the check has tied to the chain.
+The exact-match rule is the one a formal-conjectures proof gets. After the compiles, every other process in the container is stopped, and the compiled solution and the modules it adds are copied alone into a fresh directory, replayed there and read by `RECHECK` (in `image/check.py`): a program that imports only Lean and loads them as constants, without their extensions. `OMA.solution` must be a theorem the solution declares, and its type must be the statement's from the kit's compiled `Challenge.lean`, compared as expressions. So what the solution says about its own statement does not count, nothing it declares (an instance, notation, an option) changes what is read, and the statement names the model's code constant, whose bytes the check has tied to the chain.
 
 Each Lean run has 1,800 seconds and the whole check 3 hours, in 24 GB of memory. A run that times out rejects the delivery only if the kit's reference solution passes in the same session; otherwise the check is undecided.
 
@@ -348,7 +338,7 @@ claim: ∀ (p : ℕ), Nat.Prime p → 2 ≤ p → (p ^ (p - 1)).divisors.card = 
 | Used | the proof does not depend on the cited theorem |
 | Coverage | one of the proof's own theorems or named haves, or a library theorem its text names, is neither explained nor skipped; the conclusion is skipped or unexplained; more than half of the proof's own theorems and haves are skipped |
 
-Each step's report says whether the claim matched as stated or only after unfolding definitions. Until an image is built with it, `run-explain.sh` mounts `image/explain.py` from the checkout.
+The file that checks the steps imports the proof, so it is compiled, and a step counts only once its theorem is read back from the compiled constants: with every other process stopped, the proof and the explanation are copied alone into a fresh directory, replayed by the kernel, and loaded without their extensions by a program that imports only Lean (`CONFIRM` in `image/explain.py`). It confirms that the step's theorem states exactly its claim, which constant proves it, that the proof's conclusion reaches that constant, and the axioms it rests on. Nothing the proof declares changes what is read. Each step's report says whether the claim matched as stated or only after unfolding definitions. Until an image is built with it, `run-explain.sh` mounts `image/explain.py` from the checkout.
 
 ### Limits of the explanation check
 
@@ -388,7 +378,7 @@ On every push the `recheck` workflow re-checks these six cases on GitHub's runne
 | `upstream` | `test/fixtures/zelinsky-upstream.lean` | rejected at `axioms`: it uses the upstream theorem, which depends on `sorryAx` |
 | `axiom` | `test/fixtures/zelinsky-axiom.lean` | rejected at `lint`: `axiom` |
 
-The same workflow runs `test/recheck_test.py`: whole checks with Lean on a small project shaped like formal-conjectures, where a genuine proof is accepted and a file whose instances change how Lean renders its messages is rejected at `axioms`. Locally, `python3 -I test/recheck_test.py` needs elan, which fetches the Lean release in `test/cases.json` on first use.
+The same workflow runs `test/recheck_test.py`: whole checks with Lean on a small project shaped like formal-conjectures, where a genuine proof is accepted and a file whose instances change how Lean renders its messages is rejected at `axioms`; the same for an explanation, whose step such instances cannot pass, and for a solution to a small contract property kit. Locally, `python3 -I test/recheck_test.py` needs elan, which fetches the Lean release in `test/cases.json` on first use.
 
 The Left to Solve files are fetched at their merge commits and must match the SHA-256 in `test/cases.json`. The test verdicts are signed by a key made for the purpose and then discarded; its address is `checker` in `test/cases.json`. `node test/sign.mjs` signs them again with a new key after a case changes.
 

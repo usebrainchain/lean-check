@@ -9,7 +9,8 @@ decides one delivery without network, against the admitted kit mounted read-only
 A delivery is a Solution.lean that states `theorem OMA.solution : type_of% @<decl>`, optionally with patches on the
 model's head, named by SHA-256 and handed over beside it. The patches may only add files: the model's own files, and
 with them every definition the statement unfolds to, stay as admitted. The rules for the files themselves are those
-of check.py.
+of check.py, and so is the reading of the claim: from the compiled constants, with nothing the compiles started still
+running, by check.py's RECHECK, which loads none of the delivery's extensions.
 
 Prints {"code", "verdict"} as JSON. Exit 0 accepted, 1 rejected, 2 undecided.
 """
@@ -64,79 +65,8 @@ GIT = ["git", "-c", "safe.directory=*", "-c", "core.hooksPath=/dev/null", "-c", 
        "-c", "user.email=check@localhost", "-c", "advice.detachedHead=false"]
 
 
-# Compare.lean, the file the check writes to state the target and list its axioms (see the README), and how its
-# output is read.
-TARGET = "BrainChainRecheck.target"
-
-
-def target_file(decl: str, kind: str, answer: bool) -> str:
-    """The generated file. Line 3 states the target; errors there mean the claim does not prove it.
-
-    The #eval walks every constant the result reaches. For an answer claim it does not look
-    inside the upstream placeholder `<decl>.answer`, whose value is `sorry` by construction, so
-    the axioms it reports are those of the proof and of OMA.answer alone.
-    """
-    if kind == "refutation":
-        claim, stated = "OMA.disproof", f"¬ (type_of% @{decl})"
-    elif answer:
-        claim, stated = "OMA.solution", f"{decl}.answer = OMA.answer → type_of% @{decl}"
-    else:
-        claim, stated = "OMA.solution", f"type_of% @{decl}"
-    placeholder = f"`{decl}.answer" if answer else "Name.anonymous"
-    return f"""import {PROOF_MODULE}
-
-theorem {TARGET} : {stated} := @{claim}
-
-#print axioms {TARGET}
-
-open Lean in
-def BrainChainRecheck.reach (env : Environment) (roots : Array Name) (sealed : Name) : NameHashSet := Id.run do
-  let mut seen : NameHashSet := {{}}
-  let mut todo := roots
-  while !todo.isEmpty do
-    let n := todo.back!
-    todo := todo.pop
-    if seen.contains n then continue
-    seen := seen.insert n
-    let some ci := env.find? n | continue
-    todo := todo ++ ci.type.getUsedConstants
-    if n == sealed then continue
-    match ci with
-    | .thmInfo v => todo := todo ++ v.value.getUsedConstants
-    | .defnInfo v => todo := todo ++ v.value.getUsedConstants
-    | .opaqueInfo v => todo := todo ++ v.value.getUsedConstants
-    | .inductInfo v => todo := todo ++ v.ctors.toArray
-    | _ => pure ()
-  return seen
-
-open Lean Elab Command in
-#eval show CommandElabM Unit from do
-  let env ← getEnv
-  let upstream := `{decl}
-  let seen := BrainChainRecheck.reach env #[`{TARGET}] {placeholder}
-  let axioms := seen.toList.filter fun n => env.find? n matches some (.axiomInfo _)
-  let home ← findModuleOf? upstream
-  logInfo m!"recheck-module {{(home.map (·.toString)).getD "none"}}"
-  logInfo m!"recheck-upstream-used {{seen.contains upstream}}"
-  logInfo m!"recheck-axioms {{axioms}}"
-  if {"true" if answer else "false"} then
-    let fromAnswer := BrainChainRecheck.reach env #[`OMA.answer] Name.anonymous
-    let near := fromAnswer.toList.filter fun n => upstream.getRoot.isPrefixOf n
-    logInfo m!"recheck-answer-reaches {{near}}"
-"""
-
-
 def names_of(listing: str) -> list:
     return [a for a in re.split(r"[\[\],\s]+", listing) if a]
-
-
-def parse_axioms(info: str):
-    if f"'{TARGET}' does not depend on any axioms" in info:
-        return []
-    match = re.search(rf"'{re.escape(TARGET)}' depends on axioms: \[([^\]]*)\]", info)
-    if not match:
-        return None
-    return names_of(match.group(1))
 
 
 class Rejected(Exception):
@@ -513,6 +443,9 @@ def decide(kit_dir: Path, decl: str, raw: bytes, blobs: Path, scratch: Path, tim
         seconds = left()
         compiled = lean(model, ["--json", "-R", work, "-o", work / f"{PROOF_MODULE}.olean", work / f"{PROOF_MODULE}.lean"],
                         [kit_dir / "challenge"], [out, work], seconds)
+        # The compiles ran the delivery's elaboration. Nothing they started may run on into the steps that decide, or
+        # into the reference run that follows a timeout.
+        check.clear_processes()
         messages = check.messages_of(compiled["stdout"])
         verdict["compile_seconds"] = compiled["seconds"]
         if compiled["timed_out"]:
@@ -524,10 +457,22 @@ def decide(kit_dir: Path, decl: str, raw: bytes, blobs: Path, scratch: Path, tim
             detail = errors or [(compiled["stdout"] + compiled["stderr"])[-1500:].strip()]
             raise Rejected("compile proof", "the proof file does not compile: " + detail[0], detail)
 
+        # Only the object files go on, alone in a fresh directory, so no other file the compiles wrote can stand in
+        # for a module.
+        trusted = scratch / "trusted"
+        for name, built_at in [*((n, out) for n in order), (PROOF_MODULE, work)]:
+            rel = check.module_path(name)[:-5] + ".olean"
+            olean = built_at / rel
+            if olean.is_symlink() or not olean.is_file():
+                raise check.EnvironmentProblem(f"the compile of {name} left no object file")
+            (trusted / rel).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(olean, trusted / rel)
+        (trusted / "recheck.lean").write_text(check.RECHECK, encoding="utf-8")
+
         verdict["stage"] = "kernel replay"
         for name in [*order, PROOF_MODULE]:
             seconds = left()
-            replay = lean(model, [name], [kit_dir / "challenge"], [out, work], seconds, tool="leanchecker")
+            replay = lean(model, [name], [kit_dir / "challenge"], [trusted], seconds, tool="leanchecker")
             if replay["timed_out"]:
                 raise TimedOut("kernel replay", f"the kernel replay of {name} did not finish within {seconds} s")
             if replay["code"] != 0:
@@ -536,36 +481,35 @@ def decide(kit_dir: Path, decl: str, raw: bytes, blobs: Path, scratch: Path, tim
                     raise check.EnvironmentProblem("leanchecker is not available:\n" + detail)
                 raise Rejected("kernel replay", f"the kernel rejected a declaration of {name} on replay: " + detail, [detail])
 
+        # check.py's reading of the claim: a program that imports only Lean loads the compiled proof as constants,
+        # without its extensions, compares the claim's type with the statement's and lists the axioms it reaches.
         verdict["stage"] = "check target"
-        compare = work / "Compare.lean"
-        compare.write_text(target_file(decl, "proof", False), encoding="utf-8")
         seconds = left()
-        result = lean(model, ["--json", "-R", work, compare], [kit_dir / "challenge"], [out, work], seconds)
-        messages = check.messages_of(result["stdout"])
+        result = lean(model, ["--run", trusted / "recheck.lean", "proof", *check.name_parts(decl)],
+                      [kit_dir / "challenge"], [trusted], seconds)
         if result["timed_out"]:
             raise TimedOut("check target", f"the target check did not finish within {seconds} s")
-        stated = [m for m in messages if m["severity"] == "error" and m["line"] == 3]
-        if stated:
-            raise Rejected("check target", f"OMA.solution does not prove the pinned statement: {stated[0]['text'][:600]}",
-                           check.first_errors(stated))
-        if result["code"] != 0 or check.first_errors(messages):
-            raise check.EnvironmentProblem("Compare.lean failed:\n" + "\n".join(check.first_errors(messages) or [result["stderr"][-2000:]]))
-        info = "\n".join(m["text"] for m in messages if m["severity"] == "information")
-        printed = parse_axioms(info)
-        found = {key: re.search(rf"recheck-{key} (.*)", info) for key in ("module", "upstream-used", "axioms")}
-        if printed is None or not all(found.values()):
-            raise check.EnvironmentProblem("could not read Compare.lean's output:\n" + info[-2000:])
-        verdict["axioms"] = printed
+        if result["code"] != 0:
+            raise check.EnvironmentProblem("the recheck failed:\n" + (result["stdout"] + result["stderr"])[-2000:])
+        found = check.read_recheck(result["stdout"])
+        if found["upstream"] is None:
+            raise Rejected("check target", f"OMA.solution does not prove the pinned statement: {decl} is not declared "
+                                           f"in {CHALLENGE_MODULE} or the modules it imports")
+        if not (found["claim"] and found["claimTheorem"] and found["claimDeclared"]):
+            raise Rejected("check target", "OMA.solution is not a theorem the file declares")
+        if not found["states"]:
+            raise Rejected("check target", f"OMA.solution does not prove the pinned statement: its type is not "
+                                           f"type_of% @{decl} with {decl} as pinned")
+        verdict["axioms"] = [a["name"] for a in found["axioms"]]
 
         verdict["stage"] = "axioms"
-        home = found["module"].group(1).strip()
-        if check.name_parts(home) != check.name_parts(CHALLENGE_MODULE):
-            raise Rejected("axioms", f"{decl} is declared in {home}, not in {CHALLENGE_MODULE}")
+        if tuple(found["upstream"]["parts"]) != check.name_parts(CHALLENGE_MODULE):
+            raise Rejected("axioms", f"{decl} is declared in {found['upstream']['name']}, not in {CHALLENGE_MODULE}")
         reasons = []
-        outside = [a for a in printed if a not in check.ALLOWED_AXIOMS]
+        outside = [a["name"] for a in found["axioms"] if tuple(a["parts"]) not in check.ALLOWED]
         if outside:
             reasons.append(f"depends on {', '.join(outside)}, outside {{{', '.join(check.ALLOWED_AXIOMS)}}}")
-        if found["upstream-used"].group(1).strip() == "true":
+        if found["upstreamUsed"]:
             reasons.append(f"uses the challenge's own statement {decl}, whose proof is sorry")
         if reasons:
             raise Rejected("axioms", "axioms: the result " + " and ".join(reasons))
